@@ -332,7 +332,7 @@ td.rank{width:44px;color:var(--faint);font-size:11px;text-align:center;padding:0
 .pick-alerts{border-top:1px solid var(--line);margin-top:10px;padding-top:9px;display:grid;gap:6px}
 .pa{font-size:12px;display:flex;gap:8px}
 .pa time{font-family:var(--mono);font-size:10.5px;color:var(--faint);flex:none;padding-top:1px}
-.pa.sell b{color:var(--down)}.pa.info b{color:var(--accent-hi)}.pa.good b{color:var(--up)}
+.pa.sell b{color:var(--down)}.pa.info b{color:var(--accent-hi)}.pa.good b{color:var(--up)}.pa.warn b{color:#f1c40f}
 .pick-actions{display:flex;gap:6px;flex-wrap:wrap}
 .pick-actions .btn{flex:1}
 .feed{max-height:180px;overflow:auto;display:grid;gap:6px;padding-top:2px}
@@ -1833,6 +1833,14 @@ async function monitorTick(){
       if (fromPick <= -30) pickAlert(p, "pick", "SELL ALERT", `Price is ${Math.abs(fromPick).toFixed(0)}% below the pick price. The setup failed.`, "sell", 30);
       const t5 = (m5.buys || 0) + (m5.sells || 0);
       if (t5 >= 30 && (m5.sells || 0) >= 2 * (m5.buys || 0) && (chg5 ?? 0) < -10) pickAlert(p, "dump", "SELL ALERT", `Heavy dumping: ${m5.sells} sells vs ${m5.buys} buys in 5 minutes and price ${pct(chg5)}.`, "sell", 10);
+      const buyPressureFading = t5 >= 15 && (m5.sells || 0) >= Math.max(1, (m5.buys || 0) * 1.3) && (chg5 ?? 0) <= -4;
+      const slippingFromPeak = fromPeak <= -15 && t5 >= 12 && (m5.sells || 0) > (m5.buys || 0);
+      if (buyPressureFading || slippingFromPeak) {
+        const momentumReason = buyPressureFading
+          ? `Buying pressure is weakening: ${m5.sells} sells vs ${m5.buys} buys in 5 minutes, while price is ${pct(chg5)}. Watch for further weakness.`
+          : `Price is ${Math.abs(fromPeak).toFixed(0)}% below its monitored peak and sells are outnumbering buys (${m5.sells} vs ${m5.buys}) in 5 minutes. Watch momentum closely.`;
+        pickAlert(p, "momentum", "MOMENTUM WARNING", momentumReason, "warn", 15);
+      }
       if (fromPick >= 100) pickAlert(p, "x2", "Take-profit check", `Up ${fromPick.toFixed(0)}% since the pick. Many degens take their initial out here.`, "good", 120);
     }
   }
