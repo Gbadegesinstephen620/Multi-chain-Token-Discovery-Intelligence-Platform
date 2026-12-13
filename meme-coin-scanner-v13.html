@@ -448,7 +448,7 @@ body.follow-locked{overflow:hidden}
     </div>
     <div class="follow-actions">
       <a class="btn primary" href="https://x.com/SCAN_GEM" target="_blank" rel="noopener noreferrer" id="followXLink">Follow SCANGEM on X ↗</a>
-      <button class="btn" type="button" id="followConfirm">I've followed — unlock SCANGEM</button>
+      <button class="btn" type="button" id="followConfirm" onclick="try{localStorage.setItem('scangem_x_follow_confirmed_v1','1')}catch(e){};document.getElementById('followGate').hidden=true;document.getElementById('followGate').style.display='none';document.body.classList.remove('follow-locked');location.reload()">I've followed — unlock SCANGEM</button>
     </div>
     <small class="follow-note">Follow opens X in a new tab. After following, return here and tap the confirmation button to continue.</small>
   </div>
