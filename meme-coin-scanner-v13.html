@@ -300,6 +300,9 @@ td.rank{width:44px;color:var(--faint);font-size:11px;text-align:center;padding:0
 .btn.degen-on{border-color:rgba(242,184,75,.55);color:var(--warn);background:var(--warn-soft)}
 .degen{display:none;margin-bottom:14px;border:1px solid rgba(124,92,255,.35);border-radius:var(--r-lg);background:linear-gradient(180deg,rgba(124,92,255,.08),transparent 60%),var(--surface);overflow:hidden}
 .degen.show{display:block}
+body.view-home #degen{display:none!important}
+body.view-degen main > :not(#degen){display:none!important}
+body.view-degen #degen{display:block!important}
 .dg-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .dg-head h2{margin:0;font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px}
 .dg-head .dim{font-size:12px}
@@ -436,7 +439,8 @@ body.follow-locked{overflow:hidden}
       <input type="search" id="search" placeholder="Search name, symbol or address" autocomplete="off">
       <span class="kbd hide-m">/</span>
     </label>
-    <button class="btn hide-m" id="degenBtn" type="button"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="degenLabel">Degen mode</span></button>
+    <button class="btn hide-m" id="homeBtn" type="button" aria-pressed="true">Home</button>
+    <button class="btn hide-m" id="degenBtn" type="button" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="degenLabel">Degen mode</span></button>
     <button class="btn hide-m" id="autoBtn" type="button" aria-pressed="false" title="Refresh automatically every 90 seconds">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg><span id="autoLabel">Auto off</span>
     </button>
@@ -523,6 +527,7 @@ body.follow-locked{overflow:hidden}
 </main>
 
 <div class="mobilebar">
+  <button class="btn" id="homeBtnM" type="button" aria-pressed="true">Home</button>
   <button class="btn" id="filtersBtnM" type="button">Filters <span class="badge" id="fCountM" hidden>0</span></button>
   <button class="btn" id="degenBtnM" type="button"><span class="degenLabel">Degen</span></button>
   <button class="btn" id="autoBtnM" type="button" aria-pressed="false"><span id="autoLabelM">Auto off</span></button>
@@ -1967,7 +1972,7 @@ function pickCard(p){
   </article>`;
 }
 function renderDegen(){
-  $("degen").classList.toggle("show", degenOn || picks.length > 0);
+  $("degen").classList.toggle("show", document.body.classList.contains("view-degen") || degenOn || picks.length > 0);
   $("dgState").textContent = degenOn ? "ON" : "OFF"; $("dgState").className = "st " + (degenOn ? "mon" : "off");
   $("dgOff").textContent = degenOn ? "Turn off" : "Turn on";
   document.querySelectorAll(".degenLabel").forEach(el => el.textContent = degenOn ? (el.closest("#degenBtnM") ? "Degen on" : "Degen on") : (el.closest("#degenBtnM") ? "Degen" : "Degen mode"));
@@ -1989,12 +1994,24 @@ async function startDegen(){
   if (rows.length) degenCycle();
 }
 function stopDegen(){ degenOn = false; clearInterval(monitorTimer); saveDegen(); renderDegen(); toast("Degen mode off"); }
+function setAppView(view){
+  const isDegen = view === "degen";
+  document.body.classList.toggle("view-degen", isDegen);
+  document.body.classList.toggle("view-home", !isDegen);
+  for (const id of ["homeBtn","homeBtnM"]) $(id).setAttribute("aria-pressed", String(!isDegen));
+  for (const id of ["degenBtn","degenBtnM"]) $(id).setAttribute("aria-pressed", String(isDegen));
+  renderDegen();
+  window.scrollTo({top:0,behavior:"smooth"});
+}
 function degenBoot(){
+  document.body.classList.add("view-home");
+  $("homeBtn").addEventListener("click", () => setAppView("home"));
+  $("homeBtnM").addEventListener("click", () => setAppView("home"));
   const wasOn = loadDegen();
   // AUTO_MS for degen: refresh the scan every 60s while on
   renderDegen();
   if (wasOn) { degenOn = true; if (!autoOn) setAuto(true); monitorTimer = setInterval(monitorTick, DEGEN_MS); renderDegen(); }
-  for (const id of ["degenBtn","degenBtnM"]) $(id).addEventListener("click", () => degenOn ? $("degen").scrollIntoView({behavior:"smooth"}) : openDrawer("degenIntro"));
+  for (const id of ["degenBtn","degenBtnM"]) $(id).addEventListener("click", () => { setAppView("degen"); if (!degenOn && !picks.length) openDrawer("degenIntro"); });
   $("dgStart").addEventListener("click", startDegen);
   $("dgOff").addEventListener("click", () => degenOn ? stopDegen() : openDrawer("degenIntro"));
   $("dgTest").addEventListener("click", async () => { await askPermission(); notify("Test alert", "Notifications are working. You'll hear this sound for picks and sell alerts.", "info", "test"); });
