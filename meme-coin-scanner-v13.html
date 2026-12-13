@@ -1652,14 +1652,14 @@ function renderPortfolio(){
   const closed=portfolio.positions.filter(p=>p.closedAt).slice(0,30);
   $("closedPositionList").innerHTML=closed.length?closed.map(p=>{
     const pnl=Number(p.realizedPnl||0);
-    return \`<article class="portfolio-item">
-      <div class="pi-name"><b>$\${esc(p.symbol||"TOKEN")} · \${esc(p.name||"")}</b><small>\${esc(chainName(p.chain))} · Closed \${new Date(p.closedAt).toLocaleDateString()}</small></div>
-      <div class="pi-metric"><span>Buy / Sell</span><b>\${fmtPrice(p.buyPrice)} / \${fmtPrice(p.sellPrice)}</b></div>
-      <div class="pi-metric"><span>Size</span><b>\${money(p.sizeUsd)}</b></div>
-      <div class="pi-metric"><span>Realized PnL</span><b class="\${pnl>=0?"up":"down"}">\${pnl>=0?"+":""}\${money(pnl)}</b></div>
-      <div class="portfolio-actions"><button class="btn sm" type="button" data-portfolio-remove="\${esc(p.id)}">Remove</button></div>
-    </article>\`;
-  }).join(""):\`<div class="portfolio-empty">Closed trades will appear here after you record a sell.</div>\`;
+    return `<article class="portfolio-item">
+      <div class="pi-name"><b>$${esc(p.symbol||"TOKEN")} · ${esc(p.name||"")}</b><small>${esc(chainName(p.chain))} · Closed ${new Date(p.closedAt).toLocaleDateString()}</small></div>
+      <div class="pi-metric"><span>Buy / Sell</span><b>${fmtPrice(p.buyPrice)} / ${fmtPrice(p.sellPrice)}</b></div>
+      <div class="pi-metric"><span>Size</span><b>${money(p.sizeUsd)}</b></div>
+      <div class="pi-metric"><span>Realized PnL</span><b class="${pnl>=0?"up":"down"}">${pnl>=0?"+":""}${money(pnl)}</b></div>
+      <div class="portfolio-actions"><button class="btn sm" type="button" data-portfolio-remove="${esc(p.id)}">Remove</button></div>
+    </article>`;
+  }).join(""):`<div class="portfolio-empty">Closed trades will appear here after you record a sell.</div>`;
   const keys=[...watchlist];
   $("portfolioWatchCount").textContent=keys.length?`(${keys.length})`:"";
   $("portfolioWatchList").innerHTML=keys.length?keys.map(key=>{
