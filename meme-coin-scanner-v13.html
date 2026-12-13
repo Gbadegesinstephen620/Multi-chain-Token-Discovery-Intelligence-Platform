@@ -395,6 +395,42 @@ body.view-degen #degen{display:block!important}
 .follow-note{display:block;color:var(--faint);font-size:11px;line-height:1.5;margin-top:15px}
 body.follow-locked{overflow:hidden}
 
+
+/* ---------- Personal portfolio ---------- */
+.portfolio{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:16px;margin:0 0 16px;scroll-margin-top:80px}
+.portfolio-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.portfolio-head h2{font-size:16px;margin:0;font-weight:650}
+.portfolio-head .dim{font-size:11px}
+.portfolio-form{display:grid;grid-template-columns:130px minmax(150px,1.5fr) minmax(110px,1fr) minmax(110px,1fr) auto;gap:8px;margin-bottom:12px}
+.portfolio-form input,.portfolio-form select{min-width:0;width:100%;height:38px;background:var(--surface-2);border:1px solid var(--line);border-radius:9px;padding:0 10px;font-family:var(--mono);font-size:12px}
+.portfolio-form input:focus,.portfolio-form select:focus{outline:1px solid var(--accent)}
+.portfolio-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.portfolio-summary>div{background:var(--surface-2);border:1px solid var(--line);border-radius:9px;padding:9px 11px;min-width:0}
+.portfolio-summary span{display:block;color:var(--muted);font-size:10px}
+.portfolio-summary b{display:block;font:600 15px var(--mono);margin-top:3px;overflow-wrap:anywhere}
+.portfolio-list{display:grid;gap:8px}
+.portfolio-item{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,minmax(90px,.55fr)) auto;gap:10px;align-items:center;background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:10px}
+.portfolio-item .pi-name{min-width:0}
+.portfolio-item .pi-name b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.portfolio-item .pi-name small{display:block;color:var(--muted);font:10px var(--mono);overflow:hidden;text-overflow:ellipsis}
+.portfolio-item .pi-metric span{display:block;color:var(--faint);font-size:10px}
+.portfolio-item .pi-metric b{display:block;font:12px var(--mono);overflow-wrap:anywhere}
+.portfolio-empty{padding:16px;text-align:center;color:var(--muted);border:1px dashed var(--line-2);border-radius:10px;font-size:12px}
+.portfolio-actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.portfolio-section-label{font-size:11px;color:var(--muted);font-weight:600;margin:14px 0 7px}
+@media(max-width:760px){
+ .portfolio{padding:12px}
+ .portfolio-form{grid-template-columns:1fr 1fr}
+ .portfolio-form input[name="address"]{grid-column:1/-1}
+ .portfolio-form button{grid-column:1/-1}
+ .portfolio-item{grid-template-columns:1fr 1fr;gap:8px}
+ .portfolio-item .pi-name{grid-column:1/-1}
+ .portfolio-actions{grid-column:1/-1;justify-content:flex-start}
+ .portfolio-summary{gap:5px}
+ .portfolio-summary>div{padding:8px}
+ .portfolio-summary b{font-size:12px}
+}
+
 </style>
 </head>
 <body class="follow-locked">
@@ -440,6 +476,7 @@ body.follow-locked{overflow:hidden}
       <span class="kbd hide-m">/</span>
     </label>
     <button class="btn hide-m" id="homeBtn" type="button" aria-pressed="true">Home</button>
+    <button class="btn hide-m" id="portfolioBtn" type="button">Portfolio</button>
     <button class="btn hide-m" id="degenBtn" type="button" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="degenLabel">Degen mode</span></button>
     <button class="btn hide-m" id="autoBtn" type="button" aria-pressed="false" title="Refresh automatically every 90 seconds">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 4v5h-5"/></svg><span id="autoLabel">Auto off</span>
@@ -455,6 +492,23 @@ body.follow-locked{overflow:hidden}
     <div class="kpi"><div class="k" id="kVolLabel">24h volume (shown)</div><div class="v" id="kVol">–</div></div>
     <div class="kpi"><div class="k">New in last hour</div><div class="v" id="kNew">–</div></div>
     <div class="kpi"><div class="k">Last scan</div><div class="v" id="kTime">–</div></div>
+  </section>
+
+  <section class="portfolio" id="portfolio" aria-label="Personal watchlist and portfolio">
+    <div class="portfolio-head"><h2>My portfolio</h2><span class="dim">Saved on this browser · live market prices</span><div class="spacer"></div><button class="btn sm" id="portfolioRefresh" type="button">Refresh prices</button></div>
+    <form class="portfolio-form" id="portfolioForm">
+      <select name="chain" aria-label="Network" required>
+        <option value="solana">Solana</option><option value="ethereum">Ethereum</option><option value="bsc">BNB Chain</option><option value="base">Base</option><option value="arbitrum">Arbitrum</option><option value="polygon">Polygon</option><option value="optimism">Optimism</option><option value="avalanche">Avalanche</option>
+      </select>
+      <input name="address" placeholder="Paste token contract address" autocomplete="off" spellcheck="false" required>
+      <input name="buyPrice" type="number" min="0" step="any" inputmode="decimal" placeholder="Buy price (optional)">
+      <input name="sizeUsd" type="number" min="0" step="any" inputmode="decimal" placeholder="Size in USD (optional)">
+      <button class="btn primary" type="submit">Add token</button>
+    </form>
+    <p class="note" style="margin:0 0 8px">Add a CA alone to save it to your watchlist. Enter both buy price and USD size to create a position. Data is stored on this browser/device; it does not sync across devices yet.</p>
+    <div class="portfolio-summary" id="portfolioSummary"></div>
+    <div class="portfolio-section-label">Open positions</div><div class="portfolio-list" id="positionList"></div>
+    <div class="portfolio-section-label">Watchlist <span id="portfolioWatchCount"></span></div><div class="portfolio-list" id="portfolioWatchList"></div>
   </section>
 
   <section class="degen" id="degen" aria-label="Degen mode">
@@ -1123,6 +1177,7 @@ function render(){
   $("notice").textContent = probs.length ? (visibleRows.length ? "Some sources had problems (results may be partial):\n" : "Scan problems:\n") + probs.slice(0,5).join("\n") : "";
   if (detailKey) { const t = rows.find(r => r.key === detailKey); if (t) syncStar(t); }
   writeURL();
+  renderPortfolio();
 }
 function renderSortSelect(){
   const sel = $("sortM");
@@ -1522,6 +1577,7 @@ async function scan(){
     if (autoOn) scheduleAuto();
     if (degenOn && rows.length) degenCycle();
     if (deepToken) openDeepToken();
+    refreshPortfolioPrices();
   }
 }
 function scheduleAuto(){ clearTimeout(autoTimer); const ms = degenOn ? DEGEN_MS : AUTO_MS; nextAt = Date.now() + ms; autoTimer = setTimeout(scan, ms); }
@@ -1550,10 +1606,130 @@ async function copyText(v){
   try { await navigator.clipboard.writeText(v); return true; }
   catch { const f = document.createElement("textarea"); f.value = v; document.body.appendChild(f); f.select(); const ok = document.execCommand("copy"); f.remove(); return ok; }
 }
+
+/* ---------- Personal watchlist + position tracker ---------- */
+const PORTFOLIO_KEY = "scangem_personal_portfolio_v1";
+let portfolio = {positions:[]};
+try {
+  const saved = JSON.parse(localStorage.getItem(PORTFOLIO_KEY) || "null");
+  if (saved && Array.isArray(saved.positions)) portfolio = saved;
+} catch(e) {}
+function savePortfolio(){
+  try { localStorage.setItem(PORTFOLIO_KEY, JSON.stringify(portfolio)); }
+  catch(e) { toast("Storage is full or blocked. Export your data before clearing browser storage."); }
+}
+function money(n){
+  n=Number(n);
+  if(!isFinite(n)) return "–";
+  return "$"+n.toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+}
+function portfolioPnL(p){
+  const value = Number(p.quantity||0) * Number(p.currentPrice||p.buyPrice||0);
+  return {value, pnl:value-Number(p.sizeUsd||0), pct:Number(p.sizeUsd)>0?(value/Number(p.sizeUsd)-1)*100:0};
+}
+function renderPortfolio(){
+  const open=portfolio.positions.filter(p=>!p.closedAt);
+  const cost=open.reduce((a,p)=>a+Number(p.sizeUsd||0),0);
+  const value=open.reduce((a,p)=>a+portfolioPnL(p).value,0);
+  const pnl=value-cost;
+  $("portfolioSummary").innerHTML=[
+    ["Open positions",String(open.length)],
+    ["Current value",money(value)],
+    ["Unrealized PnL",`${pnl>=0?"+":""}${money(pnl)} · ${cost?(pnl/cost*100).toFixed(2):"0.00"}%`]
+  ].map(([k,v])=>`<div><span>${k}</span><b class="${k==="Unrealized PnL"?(pnl>=0?"up":"down"):""}">${esc(v)}</b></div>`).join("");
+  $("positionList").innerHTML=open.length?open.map(p=>{
+    const q=portfolioPnL(p);
+    return `<article class="portfolio-item">
+      <div class="pi-name"><b>${esc(p.symbol||"TOKEN")} · ${esc(p.name||"")}</b><small>${esc(chainName(p.chain))} · ${esc(shortAddr(p.address))}</small></div>
+      <div class="pi-metric"><span>Current / Buy</span><b>${fmtPrice(p.currentPrice||0)} / ${fmtPrice(p.buyPrice)}</b></div>
+      <div class="pi-metric"><span>Position value</span><b>${money(q.value)}</b></div>
+      <div class="pi-metric"><span>PnL</span><b class="${q.pnl>=0?"up":"down"}">${q.pnl>=0?"+":""}${money(q.pnl)} (${q.pct.toFixed(2)}%)</b></div>
+      <div class="portfolio-actions"><button class="btn sm" type="button" data-portfolio-close="${esc(p.id)}">Record sell</button><button class="btn sm" type="button" data-portfolio-remove="${esc(p.id)}">Remove</button></div>
+    </article>`;
+  }).join(""):`<div class="portfolio-empty">No open positions yet. Paste a token CA above and enter your buy price and position size.</div>`;
+  const keys=[...watchlist];
+  $("portfolioWatchCount").textContent=keys.length?`(${keys.length})`:"";
+  $("portfolioWatchList").innerHTML=keys.length?keys.map(key=>{
+    const t=rows.find(x=>x.key===key);
+    const p=portfolio.positions.find(x=>x.key===key&&!x.closedAt);
+    const [chain,address]=key.split(":");
+    return `<article class="portfolio-item">
+      <div class="pi-name"><b>${t?"$"+esc(t.symbol):esc(p?.symbol||"Saved token")}</b><small>${esc(chainName(chain))} · ${esc(shortAddr(address))}</small></div>
+      <div class="pi-metric"><span>Live price</span><b>${t?fmtPrice(t.price):p?fmtPrice(p.currentPrice):"Waiting for data"}</b></div>
+      <div class="pi-metric"><span>Liquidity</span><b>${t?fmt(t.liq):"–"}</b></div>
+      <div class="pi-metric"><span>Market cap</span><b>${t&&t.mcap?fmt(t.mcap):"–"}</b></div>
+      <div class="portfolio-actions"><button class="btn sm" type="button" data-watch-remove="${esc(key)}">Unstar</button></div>
+    </article>`;
+  }).join(""):`<div class="portfolio-empty">Your watchlist is empty. Star tokens in the scanner or paste a CA above.</div>`;
+}
+async function addPortfolioToken(form){
+  const fd=new FormData(form), chain=String(fd.get("chain")||"").toLowerCase(), address=String(fd.get("address")||"").trim();
+  const buyRaw=String(fd.get("buyPrice")||"").trim(), sizeRaw=String(fd.get("sizeUsd")||"").trim();
+  if(!address) return toast("Paste a token contract address first.");
+  if(Boolean(buyRaw)!==Boolean(sizeRaw)) return toast("Enter both buy price and USD size, or leave both blank.");
+  const buyPrice=Number(buyRaw), sizeUsd=Number(sizeRaw);
+  if(buyRaw && (!(buyPrice>0)||!(sizeUsd>0))) return toast("Buy price and position size must be greater than zero.");
+  const submit=form.querySelector('button[type="submit"]'); submit.disabled=true; submit.textContent="Loading…";
+  try{
+    const d=await getJSON(`${API}/tokens/v1/${encodeURIComponent(chain)}/${encodeURIComponent(address)}`);
+    const pair=(Array.isArray(d)?d:d.pairs||[]).filter(x=>(x.baseToken?.address||"").toLowerCase()===address.toLowerCase()).sort((a,b)=>(b.liquidity?.usd||0)-(a.liquidity?.usd||0))[0];
+    if(!pair) throw new Error("No market pair found for that chain and address.");
+    const token=toRow({pair,links:[]});
+    if(!rows.some(x=>x.key===token.key)) rows.unshift(token);
+    watchlist.add(token.key);
+    if(buyRaw){
+      if(portfolio.positions.some(p=>p.key===token.key&&!p.closedAt)) throw new Error("You already have an open position for this token. Close it before adding another.");
+      portfolio.positions.unshift({id:"pos_"+Date.now()+"_"+Math.random().toString(36).slice(2,7),key:token.key,chain:token.chain,address:token.address,symbol:token.symbol,name:token.name,buyPrice,sizeUsd,quantity:sizeUsd/buyPrice,currentPrice:token.price||buyPrice,boughtAt:Date.now(),closedAt:null,sellPrice:null});
+    }
+    savePortfolio(); saveWatchlist(); render(); renderPortfolio(); form.reset();
+    toast(buyRaw?"Token saved and position added.":"Token added to your watchlist.");
+  }catch(e){toast(e.message||"Couldn't load this token.");}
+  finally{submit.disabled=false;submit.textContent="Add token";}
+}
+function saveWatchlist(){try{localStorage.setItem(WATCH_KEY,JSON.stringify([...watchlist]));}catch(e){}}
+async function refreshPortfolioPrices(){
+  const open=portfolio.positions.filter(p=>!p.closedAt);
+  const groups={}; for(const p of open)(groups[p.chain]||=[]).push(p);
+  for(const chain of Object.keys(groups)){
+    const addresses=[...new Set(groups[chain].map(p=>p.address))];
+    try{
+      const d=await getJSON(`${API}/tokens/v1/${encodeURIComponent(chain)}/${addresses.map(encodeURIComponent).join(",")}`);
+      const pairs=Array.isArray(d)?d:d.pairs||[];
+      for(const p of groups[chain]){
+        const pair=pairs.filter(x=>(x.baseToken?.address||"").toLowerCase()===p.address.toLowerCase()).sort((a,b)=>(b.liquidity?.usd||0)-(a.liquidity?.usd||0))[0];
+        if(pair){p.currentPrice=Number(pair.priceUsd)||p.currentPrice;p.priceUpdatedAt=Date.now();}
+      }
+    }catch(e){}
+  }
+  savePortfolio(); renderPortfolio();
+}
+function recordPortfolioSell(id){
+  const p=portfolio.positions.find(x=>x.id===id&&!x.closedAt); if(!p)return;
+  const raw=prompt(`Enter your sell price per token for ${p.symbol} (USD):`,String(p.currentPrice||""));
+  if(raw===null)return;
+  const sellPrice=Number(raw);
+  if(!(sellPrice>0))return toast("Enter a valid sell price.");
+  p.sellPrice=sellPrice;p.closedAt=Date.now();p.realizedPnl=(p.quantity*sellPrice)-p.sizeUsd;p.currentPrice=sellPrice;
+  savePortfolio();renderPortfolio();toast(`Position closed. Realized PnL: ${p.realizedPnl>=0?"+":""}${money(p.realizedPnl)}`);
+}
+function removePortfolioPosition(id){
+  if(!confirm("Remove this position from your portfolio?"))return;
+  portfolio.positions=portfolio.positions.filter(p=>p.id!==id);savePortfolio();renderPortfolio();
+}
+$("portfolioForm").addEventListener("submit",e=>{e.preventDefault();addPortfolioToken(e.currentTarget);});
+$("portfolioBtn").addEventListener("click",()=>{$("portfolio").scrollIntoView({behavior:"smooth",block:"start"});});
+$("portfolioRefresh").addEventListener("click",refreshPortfolioPrices);
+document.addEventListener("click",e=>{
+  const close=e.target.closest("[data-portfolio-close]");if(close)return recordPortfolioSell(close.dataset.portfolioClose);
+  const remove=e.target.closest("[data-portfolio-remove]");if(remove)return removePortfolioPosition(remove.dataset.portfolioRemove);
+  const unstar=e.target.closest("[data-watch-remove]");if(unstar){toggleWatch(unstar.dataset.watchRemove);renderPortfolio();}
+});
+setInterval(()=>{if(document.visibilityState==="visible")refreshPortfolioPrices();},60000);
+
 function toggleWatch(key){
   if (watchlist.has(key)) { watchlist.delete(key); toast("Removed from watchlist"); } else { watchlist.add(key); toast("Saved to watchlist"); }
   try { localStorage.setItem(WATCH_KEY, JSON.stringify([...watchlist])); } catch(e) {}
-  render();
+  render(); renderPortfolio();
 }
 function csvCell(v){ return '"' + String(v == null ? "" : v).replace(/"/g,'""') + '"'; }
 function exportCsv(){
