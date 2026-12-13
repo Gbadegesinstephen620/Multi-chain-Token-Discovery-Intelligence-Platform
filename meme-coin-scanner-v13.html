@@ -382,6 +382,7 @@ body.view-degen #degen{display:block!important}
 @media (prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 
 /* ---------- Mandatory X follow welcome gate ---------- */
+.follow-gate[hidden]{display:none!important}
 .follow-gate{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:22px;background:radial-gradient(ellipse at 50% 0%,rgba(124,92,255,.18),transparent 55%),rgba(7,8,13,.98);overflow-y:auto}
 .follow-card{width:min(100%,440px);padding:30px 24px;border:1px solid rgba(154,130,255,.28);border-radius:20px;background:linear-gradient(160deg,#171525,#101219 65%);box-shadow:0 24px 90px rgba(0,0,0,.5);text-align:center}
 .follow-mark{width:58px;height:58px;margin:0 auto 18px;border-radius:17px;display:grid;place-items:center;background:var(--accent-soft);border:1px solid rgba(154,130,255,.3);color:var(--accent-hi);font-size:27px}
