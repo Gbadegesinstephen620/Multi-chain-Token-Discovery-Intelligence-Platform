@@ -27,10 +27,10 @@ The bot creates `data/degen-bot-state.json` by itself on the first run. Don't ed
    - Your own chat: message **@userinfobot** and copy your ID.
    - A channel: add your bot as an admin of the channel and use `@yourchannelname`.
 5. (Optional) If your website link is different, open the **Variables** tab and add `SITE_URL` with the full link to your v13 page.
-   Default: `https://gbadegesinstephen620.github.io/meme-coin-scanner/meme-coin-scanner-v13.html`
+   Default: `https://scangem.github.io/meme-coin-scanner/meme-coin-scanner-v13.html`
 6. Upload the 3 files above and commit them.
 7. Go to the **Actions** tab. If asked, click **"I understand my workflows, enable them"**. Open **Degen Telegram bot** → **Run workflow**.
-8. Open your bot in Telegram and send `/start`. The bot replies on its next run (within about 5–15 minutes).
+8. Open your bot in Telegram and send `/start`. With this GitHub Actions version, it replies on the next scheduled run; GitHub's schedule is not instant and can be delayed.
 
 ## Commands
 
