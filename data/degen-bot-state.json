@@ -14,16 +14,22 @@
       "pickLiq": 39591.52,
       "peak": 0.0003789,
       "last": {
-        "price": 0.0003789,
-        "liq": 39591.52,
-        "mcap": 378854
+        "price": 0.0001596,
+        "liq": 25729.72,
+        "mcap": 159615,
+        "at": 1797129202728
       },
       "score": 94,
       "base": {
         "creatorBal": 0,
         "top10": 19.77110397740091
       },
-      "status": "mon"
+      "status": "sell",
+      "sent": {
+        "liq": 1797129202729,
+        "peak": 1797129202729,
+        "pick": 1797129202729
+      }
     }
   ],
   "lastPickAt": 1797126553460,
@@ -33,6 +39,8 @@
     "solana:h4sewz1gkyfzpmvgfsq7k7akpsexnjwybubavwphpump",
     "solana:647abjeocwnpc7cqemhfafc2huaxczbz9wx61wsjpump",
     "solana:3wxvpaddw4fp15mdzhivipyudd8imzmb8i7ims7ypump",
-    "solana:8vpgjecgmlikmubbocdw6kkqzzkx1svceqyxftdapump"
+    "solana:8vpgjecgmlikmubbocdw6kkqzzkx1svceqyxftdapump",
+    "bsc:0xd4df8a0ef60772d15e3277d2a9e8eb93320fafa3",
+    "solana:797qscyl7hcuknkheaqqllhzzp9bsy6kp438ykegewwe"
   ]
 }
