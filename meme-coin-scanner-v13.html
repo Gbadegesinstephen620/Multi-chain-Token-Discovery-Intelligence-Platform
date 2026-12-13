@@ -509,6 +509,7 @@ body.follow-locked{overflow:hidden}
     <div class="portfolio-summary" id="portfolioSummary"></div>
     <div class="portfolio-section-label">Open positions</div><div class="portfolio-list" id="positionList"></div>
     <div class="portfolio-section-label">Watchlist <span id="portfolioWatchCount"></span></div><div class="portfolio-list" id="portfolioWatchList"></div>
+    <div class="portfolio-section-label">Closed positions</div><div class="portfolio-list" id="closedPositionList"></div>
   </section>
 
   <section class="degen" id="degen" aria-label="Degen mode">
@@ -1647,6 +1648,17 @@ function renderPortfolio(){
       <div class="portfolio-actions"><button class="btn sm" type="button" data-portfolio-close="${esc(p.id)}">Record sell</button><button class="btn sm" type="button" data-portfolio-remove="${esc(p.id)}">Remove</button></div>
     </article>`;
   }).join(""):`<div class="portfolio-empty">No open positions yet. Paste a token CA above and enter your buy price and position size.</div>`;
+  const closed=portfolio.positions.filter(p=>p.closedAt).slice(0,30);
+  $("closedPositionList").innerHTML=closed.length?closed.map(p=>{
+    const pnl=Number(p.realizedPnl||0);
+    return \`<article class="portfolio-item">
+      <div class="pi-name"><b>$\${esc(p.symbol||"TOKEN")} · \${esc(p.name||"")}</b><small>\${esc(chainName(p.chain))} · Closed \${new Date(p.closedAt).toLocaleDateString()}</small></div>
+      <div class="pi-metric"><span>Buy / Sell</span><b>\${fmtPrice(p.buyPrice)} / \${fmtPrice(p.sellPrice)}</b></div>
+      <div class="pi-metric"><span>Size</span><b>\${money(p.sizeUsd)}</b></div>
+      <div class="pi-metric"><span>Realized PnL</span><b class="\${pnl>=0?"up":"down"}">\${pnl>=0?"+":""}\${money(pnl)}</b></div>
+      <div class="portfolio-actions"><button class="btn sm" type="button" data-portfolio-remove="\${esc(p.id)}">Remove</button></div>
+    </article>\`;
+  }).join(""):\`<div class="portfolio-empty">Closed trades will appear here after you record a sell.</div>\`;
   const keys=[...watchlist];
   $("portfolioWatchCount").textContent=keys.length?`(${keys.length})`:"";
   $("portfolioWatchList").innerHTML=keys.length?keys.map(key=>{
