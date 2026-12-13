@@ -377,9 +377,42 @@ td.rank{width:44px;color:var(--faint);font-size:11px;text-align:center;padding:0
 }
 @media (max-width:380px){.card-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.kpi .v{font-size:14px}}
 @media (prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* ---------- Mandatory X follow welcome gate ---------- */
+.follow-gate{position:fixed;inset:0;z-index:10000;display:grid;place-items:center;padding:22px;background:radial-gradient(ellipse at 50% 0%,rgba(124,92,255,.18),transparent 55%),rgba(7,8,13,.98);overflow-y:auto}
+.follow-card{width:min(100%,440px);padding:30px 24px;border:1px solid rgba(154,130,255,.28);border-radius:20px;background:linear-gradient(160deg,#171525,#101219 65%);box-shadow:0 24px 90px rgba(0,0,0,.5);text-align:center}
+.follow-mark{width:58px;height:58px;margin:0 auto 18px;border-radius:17px;display:grid;place-items:center;background:var(--accent-soft);border:1px solid rgba(154,130,255,.3);color:var(--accent-hi);font-size:27px}
+.follow-card h1{font-size:25px;line-height:1.2;letter-spacing:-.04em;margin:0 0 10px}
+.follow-card p{color:var(--muted);font-size:14px;line-height:1.65;margin:0 auto 20px;max-width:350px}
+.follow-benefits{display:grid;gap:9px;text-align:left;margin:0 auto 22px;max-width:330px;color:#c9cbd5;font-size:13px}
+.follow-benefits span{display:flex;gap:9px;align-items:center}
+.follow-benefits b{color:var(--up);font-size:15px}
+.follow-actions{display:grid;gap:10px}
+.follow-actions .btn{height:46px;width:100%;font-size:14px}
+.follow-note{display:block;color:var(--faint);font-size:11px;line-height:1.5;margin-top:15px}
+body.follow-locked{overflow:hidden}
+
 </style>
 </head>
-<body>
+<body class="follow-locked">
+
+<div class="follow-gate" id="followGate" role="dialog" aria-modal="true" aria-labelledby="followTitle">
+  <div class="follow-card">
+    <div class="follow-mark" aria-hidden="true">✦</div>
+    <h1 id="followTitle">Stay in the SCANGEM loop</h1>
+    <p>Follow us on X to get the latest product updates, new features, announcements and important platform news.</p>
+    <div class="follow-benefits">
+      <span><b>✓</b> Product updates and new features</span>
+      <span><b>✓</b> Platform announcements</span>
+      <span><b>✓</b> Important SCANGEM news</span>
+    </div>
+    <div class="follow-actions">
+      <a class="btn primary" href="https://x.com/SCAN_GEM" target="_blank" rel="noopener noreferrer" id="followXLink">Follow SCANGEM on X ↗</a>
+      <button class="btn" type="button" id="followConfirm">I've followed — unlock SCANGEM</button>
+    </div>
+    <small class="follow-note">Follow opens X in a new tab. After following, return here and tap the confirmation button to continue.</small>
+  </div>
+</div>
 
 <header class="topbar">
   <div class="topbar-in">
@@ -1997,13 +2030,34 @@ async function openDeepToken(){
   openToken(key);
 }
 
-/* ---------- Boot ---------- */
-loadState();
-syncControls();
-$("mTools").style.display = isMobile() ? "flex" : "none";
-render();
-degenBoot();
-scan();
+/* ---------- Mandatory X follow gate + Boot ---------- */
+const FOLLOW_KEY = "scangem_x_follow_confirmed_v1";
+function bootApp(){
+  loadState();
+  syncControls();
+  $("mTools").style.display = isMobile() ? "flex" : "none";
+  render();
+  degenBoot();
+  scan();
+}
+function unlockAfterFollow(){
+  try { localStorage.setItem(FOLLOW_KEY, "1"); } catch(e) {}
+  $("followGate").hidden = true;
+  document.body.classList.remove("follow-locked");
+  bootApp();
+}
+function initFollowGate(){
+  let confirmed = false;
+  try { confirmed = localStorage.getItem(FOLLOW_KEY) === "1"; } catch(e) {}
+  if (confirmed) {
+    $("followGate").hidden = true;
+    document.body.classList.remove("follow-locked");
+    bootApp();
+    return;
+  }
+  $("followConfirm").addEventListener("click", unlockAfterFollow);
+}
+initFollowGate();
 </script>
 </body>
 </html>
