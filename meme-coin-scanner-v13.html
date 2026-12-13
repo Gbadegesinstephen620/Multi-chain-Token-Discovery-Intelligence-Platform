@@ -310,6 +310,7 @@ body.view-degen #degen{display:block!important}
 .dg-empty{color:var(--muted);font-size:12.5px;padding:6px 0 2px;display:flex;align-items:center;gap:10px}
 .picks{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr))}
 .pick{border:1px solid var(--line);border-radius:var(--r);background:var(--surface-2);padding:12px;min-width:0;position:relative}
+.pick{padding:15px;background:linear-gradient(145deg,var(--surface-2),var(--surface));box-shadow:0 8px 24px rgba(0,0,0,.12);transition:border-color .18s,transform .18s,box-shadow .18s}.pick:hover{border-color:rgba(124,92,255,.55);box-shadow:0 12px 30px rgba(0,0,0,.2);transform:translateY(-1px)}.pick-top{padding-bottom:8px;border-bottom:1px solid var(--line)}.pick-actions .btn:last-child{border-color:rgba(240,80,110,.3);color:var(--down)}.pick-status .dim{margin-left:auto}
 .pick.alert{border-color:rgba(240,80,110,.55);box-shadow:0 0 0 3px var(--down-soft)}
 .pick-top{display:flex;align-items:center;gap:10px}
 .pick-top .tok{min-width:0;max-width:none;flex:1}
@@ -1839,6 +1840,19 @@ const shortAddr = a => a ? String(a).slice(0,4) + "…" + String(a).slice(-4) : 
 const nowT = () => new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
 
 function saveDegen(){ try { localStorage.setItem(DEGEN_KEY, JSON.stringify({on:degenOn, picks, feed:feed.slice(0,60)})); } catch(e) {} }
+const UNCLAIMED_PICK_TTL = 5 * 60 * 1000;
+function expireUnclaimedPicks(){
+  const now = Date.now();
+  const before = picks.length;
+  picks = picks.filter(p => p.copied || now - Number(p.pickedAt || now) < UNCLAIMED_PICK_TTL);
+  if (picks.length !== before) { saveDegen(); renderDegen(); }
+  return before - picks.length;
+}
+function removeDegenPick(key){
+  const before = picks.length;
+  picks = picks.filter(p => p.key !== key);
+  if (picks.length !== before) { saveDegen(); renderDegen(); toast("Token removed from Degen monitoring"); }
+}
 function loadDegen(){ try { const d = JSON.parse(localStorage.getItem(DEGEN_KEY) || "null"); if (d) { picks = d.picks || []; feed = d.feed || []; return !!d.on; } } catch(e) {} return false; }
 
 /* ---------- Notifications ---------- */
@@ -2016,6 +2030,7 @@ async function deepCheck(t){
 
 /* ---------- Step 3: pick ---------- */
 async function degenCycle(){
+  expireUnclaimedPicks();
   if (degenBusy || !degenOn) return;
   degenBusy = true; $("dgProg").hidden = false;
   try {
@@ -2058,6 +2073,7 @@ function pickAlert(p, type, title, reason, kind = "sell", cooldownMin = 15){
   notify(`${title}: $${p.symbol}`, reason + " Not financial advice.", kind, p.key);
 }
 async function monitorTick(){
+  expireUnclaimedPicks();
   const live = picks.filter(p => p.status !== "off");
   if (!degenOn || !live.length) return;
   checkTick++;
@@ -2226,7 +2242,7 @@ function degenBoot(){
     const o = e.target.closest("[data-pick-open]");
     if (o) { const k = o.dataset.pickOpen; if (rows.find(r => r.key === k)) openToken(k); else { const p = picks.find(x => x.key === k); if (p?.url) window.open(p.url, "_blank", "noopener"); } return; }
     const s = e.target.closest("[data-pick-stop]");
-    if (s) { const p = picks.find(x => x.key === s.dataset.pickStop); if (p) { p.status = p.status === "off" ? "mon" : "off"; saveDegen(); renderDegen(); } }
+    if (s) { removeDegenPick(s.dataset.pickStop); }
   });
   $("scrim").addEventListener("click", closeGate);
   document.addEventListener("keydown", e => { if (e.key === "Escape") closeGate(); });
