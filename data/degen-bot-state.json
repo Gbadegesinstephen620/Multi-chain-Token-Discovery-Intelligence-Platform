@@ -1,0 +1,38 @@
+{
+  "lastUpdateId": 0,
+  "subscribers": [],
+  "picks": [
+    {
+      "key": "solana:c2mumlpuxap7ttsuxnuypg41bphvrnrmzdkfn79xpump",
+      "chain": "solana",
+      "address": "C2muMLpuXAP7tTsuXnUypG41bPHvrNrmZDKFn79Xpump",
+      "symbol": "TRUMPMAS",
+      "name": "Trumpmas",
+      "url": "https://dexscreener.com/solana/3hhjpttun3wr1dzhuktwk6bpyniisjyf57vbxgahay59",
+      "pickedAt": 1797126553460,
+      "pickPrice": 0.0003789,
+      "pickLiq": 39591.52,
+      "peak": 0.0003789,
+      "last": {
+        "price": 0.0003789,
+        "liq": 39591.52,
+        "mcap": 378854
+      },
+      "score": 94,
+      "base": {
+        "creatorBal": 0,
+        "top10": 19.77110397740091
+      },
+      "status": "mon"
+    }
+  ],
+  "lastPickAt": 1797126553460,
+  "recentKeys": [
+    "solana:c2mumlpuxap7ttsuxnuypg41bphvrnrmzdkfn79xpump",
+    "solana:7rruhfq2zfdphom65wdecgn2fzgusz4ezrpt5jynpump",
+    "solana:h4sewz1gkyfzpmvgfsq7k7akpsexnjwybubavwphpump",
+    "solana:647abjeocwnpc7cqemhfafc2huaxczbz9wx61wsjpump",
+    "solana:3wxvpaddw4fp15mdzhivipyudd8imzmb8i7ims7ypump",
+    "solana:8vpgjecgmlikmubbocdw6kkqzzkx1svceqyxftdapump"
+  ]
+}
