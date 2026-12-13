@@ -18,7 +18,7 @@ import fs from "node:fs";
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const OWNER_CHAT = (process.env.TELEGRAM_CHAT_ID || "").trim();
-const SITE_URL = process.env.SITE_URL || "https://gbadegesinstephen620.github.io/meme-coin-scanner/meme-coin-scanner-v13.html";
+const SITE_URL = process.env.SITE_URL || "https://scangem.github.io/meme-coin-scanner/meme-coin-scanner-v13.html";
 const STATE_FILE = "data/degen-bot-state.json";
 const API = "https://api.dexscreener.com";
 const PICK_MIN_SCORE = 65;
