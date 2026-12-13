@@ -433,6 +433,79 @@ body.follow-locked{overflow:hidden}
  .portfolio-summary b{font-size:12px}
 }
 
+
+
+/* ---------- SCANGEM Liquid Glass refresh (original dark palette preserved) ---------- */
+:root{
+  --scangem-glass:rgba(16,18,25,.72);
+  --scangem-glass-strong:rgba(22,25,34,.82);
+  --scangem-glass-edge:rgba(231,233,238,.10);
+  --scangem-glass-highlight:rgba(255,255,255,.055);
+}
+.topbar{
+  background:rgba(10,11,16,.78);
+  border-bottom-color:rgba(231,233,238,.09);
+  box-shadow:0 8px 28px rgba(0,0,0,.18);
+}
+.topbar-in{padding-top:12px;padding-bottom:12px}
+.panel,.kpi,.card,.drawer,.sheet,.modal,.pick,.degen-panel,.portfolio-panel{
+  background:linear-gradient(145deg,rgba(28,32,43,.78),rgba(16,18,25,.72));
+  border-color:var(--scangem-glass-edge);
+  box-shadow:0 12px 32px rgba(0,0,0,.18),inset 0 1px 0 var(--scangem-glass-highlight);
+  -webkit-backdrop-filter:blur(16px) saturate(135%);
+  backdrop-filter:blur(16px) saturate(135%);
+}
+.kpis{gap:1px;background:rgba(34,38,47,.72);border-color:rgba(231,233,238,.09);box-shadow:0 10px 28px rgba(0,0,0,.14)}
+.kpi{background:linear-gradient(145deg,rgba(22,25,34,.84),rgba(16,18,25,.76))}
+.bar .tabs,.tabs,.seg,.chip,.notice,.searchbox input,.input,select,input:not([type=checkbox]):not([type=radio]),textarea{
+  -webkit-backdrop-filter:blur(12px) saturate(130%);
+  backdrop-filter:blur(12px) saturate(130%);
+}
+.tabs,.seg{
+  background:rgba(16,18,25,.68);
+  border-color:rgba(231,233,238,.10);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.035);
+}
+.tab[aria-selected=true]{background:rgba(28,32,43,.88);box-shadow:inset 0 0 0 1px rgba(231,233,238,.10),0 4px 12px rgba(0,0,0,.16)}
+.chip{background:rgba(16,18,25,.68);border-color:rgba(231,233,238,.10)}
+.searchbox input,.input,select,input:not([type=checkbox]):not([type=radio]),textarea{
+  background-color:rgba(22,25,34,.72);
+  border-color:rgba(231,233,238,.11);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.035);
+}
+.searchbox input:focus,.input:focus-within,select:focus,input:focus,textarea:focus{
+  border-color:var(--accent);
+  box-shadow:0 0 0 3px var(--accent-soft),inset 0 1px 0 rgba(255,255,255,.04);
+}
+.btn{
+  border-color:rgba(231,233,238,.11);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.045),0 5px 14px rgba(0,0,0,.12);
+  transition:transform .18s ease,border-color .18s ease,background .18s ease,box-shadow .18s ease;
+}
+.btn:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 8px 18px rgba(0,0,0,.18)}
+.btn.primary{box-shadow:0 7px 20px rgba(124,92,255,.22),inset 0 1px 0 rgba(255,255,255,.18)}
+.card{border-radius:var(--r-lg)}
+.card:hover{border-color:rgba(154,130,255,.32);box-shadow:0 14px 34px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.06)}
+tbody tr:hover td{background:rgba(28,32,43,.72)}
+.sticky-1,.sticky-2{background:rgba(16,18,25,.96)}
+thead th{background:rgba(16,18,25,.94);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.notice{background:rgba(242,184,75,.09);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.risk,.tag,.pill,.soc a,.card-grid div{box-shadow:inset 0 1px 0 rgba(255,255,255,.035)}
+.drawer,.sheet,.modal{border-color:rgba(231,233,238,.12);box-shadow:0 24px 70px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.055)}
+.pick{border-radius:var(--r-lg);border-color:rgba(231,233,238,.11)}
+.pick:hover{border-color:rgba(154,130,255,.30)}
+/* Preserve the established accent, gain/loss and warning colours. */
+@media(hover:hover){
+  .chip:hover,.tab:hover{transition:all .18s ease}
+}
+@media(prefers-reduced-motion:reduce){
+  .btn,.card,.chip,.tab{transition:none!important}
+}
+@media(max-width:640px){
+  .topbar-in{padding-top:9px;padding-bottom:9px}
+  .panel,.card,.pick{box-shadow:0 8px 22px rgba(0,0,0,.16),inset 0 1px 0 rgba(255,255,255,.04)}
+}
+
 </style>
 </head>
 <body class="follow-locked">
