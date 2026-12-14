@@ -5,6 +5,29 @@
   ],
   "picks": [
     {
+      "key": "solana:6exbe7dwtzrpjvwels6thfkp42lxy5qisxveczbipump",
+      "chain": "solana",
+      "address": "6exBe7DWtZrpJvwELS6tHFkp42LXY5qisxVeCZBipump",
+      "symbol": "Snowloop",
+      "name": "Snowloop",
+      "url": "https://dexscreener.com/solana/9gvjrn9utq5qkqtwxiu5aimgp2v9mgbgodbnc7d8v3zx",
+      "pickedAt": 1797210307500,
+      "pickPrice": 0.0001366,
+      "pickLiq": 23176.5,
+      "peak": 0.0001366,
+      "last": {
+        "price": 0.0001366,
+        "liq": 23176.5,
+        "mcap": 136628
+      },
+      "score": 92,
+      "base": {
+        "creatorBal": 0,
+        "top10": 20.11707958689295
+      },
+      "status": "mon"
+    },
+    {
       "key": "solana:3g2vukgfnwbgz8uazckgpd7vbkhbpazd77mc5btzpump",
       "chain": "solana",
       "address": "3G2vUkGfnWbgZ8uaZckGPD7vBkhBpazd77mC5bTZpump",
@@ -16,16 +39,22 @@
       "pickLiq": 33090.3,
       "peak": 0.0002681,
       "last": {
-        "price": 0.0002681,
-        "liq": 33090.3,
-        "mcap": 267817
+        "price": 0.000001569,
+        "liq": 1676.95,
+        "mcap": 1568,
+        "at": 1797210303617
       },
       "score": 94,
       "base": {
         "creatorBal": 0,
         "top10": 27.909384660854805
       },
-      "status": "mon"
+      "status": "sell",
+      "sent": {
+        "liq": 1797210303617,
+        "peak": 1797210303617,
+        "pick": 1797210303617
+      }
     },
     {
       "key": "solana:fm7akp4m7am6nrmzql7esqyr2ggbv4w3mzf1wf7opump",
@@ -37,12 +66,12 @@
       "pickedAt": 1797129244696,
       "pickPrice": 0.00004962,
       "pickLiq": 13888.93,
-      "peak": 0.00004962,
+      "peak": 0.00005458,
       "last": {
-        "price": 0.00004132,
-        "liq": 12741.15,
-        "mcap": 41320,
-        "at": 1797153446202
+        "price": 0.00005458,
+        "liq": 15221.9,
+        "mcap": 54586,
+        "at": 1797210303870
       },
       "score": 74,
       "base": {
@@ -64,10 +93,10 @@
       "pickLiq": 39591.52,
       "peak": 0.0003789,
       "last": {
-        "price": 0.000001186,
-        "liq": 1332.69,
-        "mcap": 1186,
-        "at": 1797153446202
+        "price": 0.000001204,
+        "liq": 1349.25,
+        "mcap": 1204,
+        "at": 1797210303870
       },
       "score": 94,
       "base": {
@@ -76,13 +105,13 @@
       },
       "status": "sell",
       "sent": {
-        "liq": 1797153446203,
-        "peak": 1797153446203,
-        "pick": 1797153446203
+        "liq": 1797210303870,
+        "peak": 1797210303870,
+        "pick": 1797210303870
       }
     }
   ],
-  "lastPickAt": 1797153448889,
+  "lastPickAt": 1797210307500,
   "recentKeys": [
     "solana:c2mumlpuxap7ttsuxnuypg41bphvrnrmzdkfn79xpump",
     "solana:7rruhfq2zfdphom65wdecgn2fzgusz4ezrpt5jynpump",
@@ -95,6 +124,11 @@
     "solana:fm7akp4m7am6nrmzql7esqyr2ggbv4w3mzf1wf7opump",
     "solana:3g2vukgfnwbgz8uazckgpd7vbkhbpazd77mc5btzpump",
     "solana:7cnpcdppg7dz7nx5hgb3pcpp4bfsv9zofbbgxprdpump",
-    "solana:79sqtkmaw5vwp2ruvrbzzqspme3cvtnsf5ujr5fjpump"
+    "solana:79sqtkmaw5vwp2ruvrbzzqspme3cvtnsf5ujr5fjpump",
+    "solana:6exbe7dwtzrpjvwels6thfkp42lxy5qisxveczbipump",
+    "solana:agm8fmcxrcuoj2qrrjrhfg7jzx841ybmnqmbjkx7pump",
+    "solana:3bgahr9uhrfnjwspsjyzocv31hwfexdmzjzphnzhpump",
+    "ethereum:0xbbc60ad56664718bac76727e7883ecb2bf2f386d",
+    "solana:3mak8amccxacg21bbdmyjebjcucwcldzmnmag8nupump"
   ]
 }
