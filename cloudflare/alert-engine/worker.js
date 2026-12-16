@@ -36,16 +36,11 @@ async function pumpLaunchHistory(address, apiKey) {
       match: {
         programs: [{
           programId: "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
-          instructions: ["create", "create_v2"],
-          scope: "address"
+          instructions: ["create", "create_v2"]
         }]
       },
       limit: 25,
       budget: { maxScannedTransactions: 3000 },
-      returnShape: "transactions",
-      sortOrder: "desc",
-      commitment: "finalized",
-      status: "succeeded"
     })
   });
   const data = await response.json().catch(() => ({}));
