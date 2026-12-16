@@ -1986,6 +1986,17 @@ function moverScore(t){
   return br1 * 40 + br5 * 20 + Math.min(c1, 200) / 10 + turnover * 8 + Math.max(0, 6 - ageH) * 1.5 + Math.log10(t.liq) * 2;
 }
 
+// Early-launch route: independent of top-mover ranking, but still requires a live pool and real activity.
+function earlyLaunchScore(t){
+  if (!t.isEarlyLaunch || t.chain !== "solana") return -1;
+  const ageH = t.created ? (Date.now() - t.created) / 3600000 : 99;
+  if (ageH < 0 || ageH > 6 || t.risk.cls === "high" || t.liq < 3000) return -1;
+  const h1 = t.tx.h1, m5 = t.tx.m5;
+  const trades1h = h1 ? h1.b + h1.s : 0, trades5m = m5 ? m5.b + m5.s : 0;
+  if (trades1h < 8 && trades5m < 3 && (t.vol.h1 || 0) < 1000) return -1;
+  return 60 + Math.max(0, 6 - ageH) * 4 + Math.min(20, Math.log10(Math.max(1,t.liq)) * 2) + Math.min(12, trades1h / 2) + Math.min(8, (t.vol.h1 || 0) / 1000);
+}
+
 /* ---------- Step 2: deep safety + deployer check ---------- */
 async function rugcheck(addr){
   const r = await fetch(`https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(addr)}/report`);
@@ -2196,14 +2207,22 @@ async function degenCycle(){
   degenBusy = true; $("dgProg").hidden = false;
   try {
     const picked = new Set(picks.map(p => p.key));
-    const cands = rows.map(t => [t, moverScore(t)]).filter(x => x[1] > 0 && !picked.has(x[0].key)).sort((a, b) => b[1] - a[1]).slice(0, 6).map(x => x[0]);
-    $("dgSub").textContent = cands.length ? `Deep-checking ${cands.length} top movers…` : "No mover passes the first filter right now. Still watching.";
+    const candidates = rows.map(t => ({t, momentum:moverScore(t), early:earlyLaunchScore(t)}))
+      .filter(x => !picked.has(x.t.key) && (x.momentum > 0 || x.early > 0))
+      .sort((a,b) => Math.max(b.momentum,b.early) - Math.max(a.momentum,a.early)).slice(0, 10);
+    const earlyCount = candidates.filter(x => x.early > 0).length;
+    $("dgSub").textContent = candidates.length
+      ? `Deep-checking ${candidates.length} candidates · ${earlyCount} early launches, ${candidates.length-earlyCount} momentum…`
+      : "No early launch or momentum candidate meets the current minimum activity checks. Still watching.";
     let best = null, checked = 0, rejected = 0;
-    for (const t of cands) {
+    for (const candidate of candidates) {
+      const t = candidate.t;
       try {
         const r = await deepCheck(t); checked++;
         if (r.hard.length) { rejected++; continue; }
-        if (r.score >= PICK_MIN_SCORE && (!best || r.score > best.r.score)) best = {t, r};
+        if (candidate.early > 0) r.good.unshift(`Early launch route: ${Math.max(0,((Date.now()-t.created)/3600000)).toFixed(1)}h since launch announcement; assessed independently of top-mover ranking`);
+        const rankScore = r.score + (candidate.early > 0 ? 3 : 0);
+        if (r.score >= PICK_MIN_SCORE && (!best || rankScore > best.rankScore)) best = {t, r, rankScore};
       } catch(e) { /* source failed for this one; skip */ }
       await new Promise(res => setTimeout(res, 350));
     }
