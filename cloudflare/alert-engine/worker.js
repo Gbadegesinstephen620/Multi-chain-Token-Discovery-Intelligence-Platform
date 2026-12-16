@@ -1,15 +1,11 @@
 /**
- * SCANGEM Alert Engine — Cloudflare Worker (phase 1)
+ * SCANGEM Alert Engine — secure Cloudflare Worker foundation.
  *
- * Telegram webhook receiver and subscriber store.
- * Required Worker bindings:
- *   KV namespace binding: SCANGEM_KV
- *   Secret: TELEGRAM_BOT_TOKEN
- *   Secret: TELEGRAM_WEBHOOK_SECRET
+ * Helius API key is stored only as a Cloudflare Worker secret:
+ *   HELIUS_API_KEY
  *
- * This phase does NOT replace the existing GitHub Actions scanner.
- * Do not set the Telegram webhook until the old getUpdates polling bot
- * has been paused, otherwise Telegram will reject one of the two modes.
+ * Telegram webhook support remains dormant until KV and Telegram secrets
+ * are configured and a deliberate cutover from GitHub Actions polling occurs.
  */
 
 const SITE_URL = "https://scangem.github.io/meme-coin-scanner/meme-coin-scanner-v13.html";
@@ -102,22 +98,41 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/health") {
-      const state = await readState(env);
       return json({
         ok: true,
         service: "SCANGEM Alert Engine",
-        phase: "telegram-webhook-foundation",
+        phase: "secure-backend-foundation",
+        heliusApiKeyConfigured: Boolean(env.HELIUS_API_KEY),
         kvConfigured: Boolean(env.SCANGEM_KV),
-        botTokenConfigured: Boolean(env.TELEGRAM_BOT_TOKEN),
-        webhookSecretConfigured: Boolean(env.TELEGRAM_WEBHOOK_SECRET),
-        subscribers: state.subscribers.length,
-        note: "This foundation does not replace the existing scanner yet."
+        telegramBotTokenConfigured: Boolean(env.TELEGRAM_BOT_TOKEN),
+        telegramWebhookSecretConfigured: Boolean(env.TELEGRAM_WEBHOOK_SECRET),
+        note: "The existing GitHub Actions Telegram polling bot remains unchanged."
       });
+    }
+
+    if (request.method === "GET" && url.pathname === "/helius-test") {
+      if (!env.HELIUS_API_KEY) {
+        return json({ ok: false, error: "HELIUS_API_KEY secret is not configured." }, 503);
+      }
+      try {
+        const response = await fetch(`https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(env.HELIUS_API_KEY)}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getHealth" })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.error || result.result !== "ok") {
+          return json({ ok: false, provider: "Helius", status: response.status, error: result.error?.message || "Helius health check did not return ok." }, 502);
+        }
+        return json({ ok: true, provider: "Helius", network: "Solana mainnet", result: "ok" });
+      } catch {
+        return json({ ok: false, provider: "Helius", error: "Unable to reach Helius RPC." }, 502);
+      }
     }
 
     if (request.method === "POST" && url.pathname === "/telegram/webhook") {
       if (!env.SCANGEM_KV || !env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) {
-        return json({ ok: false, error: "Worker bindings or secrets are missing." }, 503);
+        return json({ ok: false, error: "Worker bindings or Telegram secrets are missing." }, 503);
       }
       const supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
       if (supplied !== env.TELEGRAM_WEBHOOK_SECRET) {
