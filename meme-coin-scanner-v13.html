@@ -918,7 +918,7 @@ function dedupe(items){
 }
 async function fetchLaunchpadFeed(){
   const candidates = [new URL("data/launchpad-feed.json", location.href).toString()];
-  if (!/github\.io$/.test(location.hostname)) candidates.push("https://gbadegesinstephen620.github.io/meme-coin-scanner/data/launchpad-feed.json");
+  if (!/github\.io$/.test(location.hostname)) candidates.push("https://scangem.github.io/meme-coin-scanner/data/launchpad-feed.json");
   let feed = null, lastErr;
   for (const u of candidates) {
     try { const r = await fetch(u + "?t=" + Date.now(), {cache:"no-store"}); if (!r.ok) throw new Error("HTTP " + r.status); feed = await r.json(); break; }
@@ -1147,7 +1147,7 @@ function rowHTML(t, i){
   const on = watchlist.has(t.key);
   return `<tr data-open="${esc(t.key)}">
     <td class="rank sticky-1"><button class="star ${on ? "on" : ""}" data-watch="${esc(t.key)}" aria-label="${on ? "Remove from" : "Add to"} watchlist" type="button">${on ? "★" : "☆"}</button><div>${i+1}</div></td>
-    <td class="l sticky-2">${tokenCell(t)}</td>
+    <td class="l sticky-2">${tokenCell(t) + (t.isEarlyLaunch && !(t.liq > 0) ? '<small class="dim" style="display:block;margin:3px 0 0 42px">EARLY LAUNCH · market data pending</small>' : '')}</td>
     <td>${fmtPrice(t.price)}</td>
     <td class="dim">${ago(t.created)}</td>
     <td>${(() => { const x = t.tx[S.tf]; return x ? fmtN(x.b + x.s) : "–"; })()}</td>
@@ -1165,7 +1165,7 @@ function rowHTML(t, i){
 function cardHTML(t){
   const on = watchlist.has(t.key), ch = t.chg[S.tf];
   return `<article class="card" data-open="${esc(t.key)}" tabindex="0">
-    <div class="card-top">${tokenCell(t)}<div class="card-px"><div class="p">${fmtPrice(t.price)}</div><span class="pill ${dirCls(ch)}" style="min-width:0;margin-top:3px">${TF_LABEL[S.tf]} ${pct(ch)}</span></div></div>
+    <div class="card-top"><div>${tokenCell(t) + (t.isEarlyLaunch && !(t.liq > 0) ? '<small class="dim" style="display:block;margin:4px 0 0 42px">EARLY LAUNCH · market data pending</small>' : '')}</div><div class="card-px"><div class="p">${fmtPrice(t.price)}</div><span class="pill ${dirCls(ch)}" style="min-width:0;margin-top:3px">${TF_LABEL[S.tf]} ${pct(ch)}</span></div></div>
     <div class="card-grid">
       <div><span>Age</span><b>${ago(t.created)}</b></div>
       <div><span>Vol ${TF_LABEL[S.tf]}</span><b>${t.vol[S.tf] ? fmt(t.vol[S.tf]) : "–"}</b></div>
@@ -2147,8 +2147,8 @@ async function deepCheck(t){
     else if (pumpHistory?.status === "checked") G(1, `No other launches found in RugCheck records or the scanned Pump.fun history (${pumpHistory.scanned} transactions checked); this is not proof of a first-ever launch`);
     else W(2, "Deployer launch history is incomplete; no first-launch conclusion can be made");
     earlyRetention = await earlyBuyerRetention(t.address).catch(() => ({status:"unavailable",reason:"Public Solana RPC unavailable or rate-limited",buyers:0,retained:0,rate:null}));
-    if (earlyRetention.status === "checked" && earlyRetention.rate >= 0.7 && earlyRetention.buyers >= 3) G(6, `Early buyer retention: ${earlyRetention.retained}/${earlyRetention.checked} sampled early buyers still hold tokens`);
-    else if (earlyRetention.status === "checked" && earlyRetention.rate < 0.5 && earlyRetention.buyers >= 3) W(5, `Early buyer exit signal: only ${earlyRetention.retained}/${earlyRetention.checked} sampled early buyers still hold`);
+    if (earlyRetention.status === "checked" && earlyRetention.rate >= 0.7 && earlyRetention.buyers >= 3) G(3, `Early buyer retention signal: ${earlyRetention.retained}/${earlyRetention.checked} sampled early buyers still hold tokens`);
+    else if (earlyRetention.status === "checked" && earlyRetention.rate < 0.5 && earlyRetention.buyers >= 3) W(3, `Early buyer exit signal: only ${earlyRetention.retained}/${earlyRetention.checked} sampled early buyers still hold`);
     base = {creatorBal:Number(d.creatorBalance || 0), top10, lpPct, earlyRetention};
   } else if (GOPLUS_CHAIN[t.chain]) {
     const g = await goplus(t.chain, t.address);
