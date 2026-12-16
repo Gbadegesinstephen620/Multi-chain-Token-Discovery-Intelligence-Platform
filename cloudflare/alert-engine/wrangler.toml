@@ -1,0 +1,4 @@
+name = "scangem-alert-engine"
+main = "worker.js"
+compatibility_date = "2026-12-16"
+workers_dev = true
