@@ -2001,9 +2001,11 @@ async function heliusPumpHistory(wallet){
   const cached = heliusHistoryCache.get(wallet);
   if (cached && Date.now() - cached.at < 15 * 60 * 1000) return cached.data;
   const response = await fetch(`${HELIUS_HISTORY_URL}?address=${encodeURIComponent(wallet)}`);
-  if (!response.ok) throw new Error("Helius history HTTP " + response.status);
-  const data = await response.json();
-  if (!data.ok || data.provider !== "Helius") throw new Error(data.error || "Helius history unavailable");
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.ok || data.provider !== "Helius") {
+    const detail = data.upstreamStatus ? " (upstream HTTP " + data.upstreamStatus + ")" : "";
+    throw new Error((data.error || "Helius history unavailable") + detail);
+  }
   const result = {
     status: data.status === "checked" || data.status === "partial" ? data.status : "unavailable",
     launches: Math.max(0, Number(data.matchedTransactions || data.sampledLaunches || 0)),
@@ -2116,9 +2118,9 @@ async function deepCheck(t){
     const others = (d.creatorTokens || []).filter(x => x.mint !== t.address);
     const best = others.reduce((m, x) => Math.max(m, Number(x.marketCap || 0)), 0);
     let pumpHistory = null;
-    if (d.creator) pumpHistory = await heliusPumpHistory(d.creator).catch(() => null);
+    if (d.creator) pumpHistory = await heliusPumpHistory(d.creator).catch(error => ({status:"unavailable", error:String(error?.message || "Request failed")}));
     const launchCount = Math.max(others.length, pumpHistory?.launches || 0);
-    dep = {wallet:d.creator || "", count:launchCount, rugcheckCount:others.length, heliusCount:pumpHistory?.launches ?? null, heliusStatus:pumpHistory?.status || "unavailable", heliusScanned:pumpHistory?.scanned || 0, heliusMoreHistory:Boolean(pumpHistory?.moreHistory), best, holdPct:cp, chain:"solana", launchpad:d.launchpad?.name || ""};
+    dep = {wallet:d.creator || "", count:launchCount, rugcheckCount:others.length, heliusCount:pumpHistory?.launches ?? null, heliusStatus:pumpHistory?.status || "unavailable", heliusError:pumpHistory?.error || "", heliusScanned:pumpHistory?.scanned || 0, heliusMoreHistory:Boolean(pumpHistory?.moreHistory), best, holdPct:cp, chain:"solana", launchpad:d.launchpad?.name || ""};
     if (!d.creator) W(2, "Deployer wallet not reported");
     else if (launchCount >= 8) hard.push(`Serial deployer: wallet ${shortAddr(d.creator)} has at least ${launchCount} other launches recorded`);
     else if (launchCount > 0 && best >= 1e6) G(10, `Deployer has ${launchCount} other launch${launchCount > 1 ? "es" : ""} recorded; best RugCheck token is at ${fmt(best)} market cap now`);
@@ -2315,7 +2317,7 @@ function depBlock(d){
   if (d.count === null) line = `Holds <b class="num">${d.holdPct.toFixed(1)}%</b> of supply. Launch history isn't available on ${esc(chainName(d.chain))} yet.`;
   else if (!d.count) line = `<b>No previous launches found in available records.</b> This is not proof of a first-ever launch. Holds <span class="num">${d.holdPct.toFixed(1)}%</span>.`;
   else line = `At least <b class="num">${d.count}</b> other launch${d.count > 1 ? "es" : ""} recorded. Holds <span class="num">${d.holdPct.toFixed(1)}%</span>.${d.best > 0 ? ` Best RugCheck token is at <b class="num">${fmt(d.best)}</b> market cap now.` : ""}`;
-  const heliusLine = d.chain === "solana" ? (d.heliusStatus === "checked" || d.heliusStatus === "partial" ? `<div class="dim" style="font-size:11px;margin-top:5px">Helius Pump.fun scan: ${d.heliusCount} matching launches · ${d.heliusScanned} transactions scanned${d.heliusMoreHistory ? " · more history may remain" : ""}. Pump.fun coverage only; other launchpads may not be included.</div>` : `<div class="dim" style="font-size:11px;margin-top:5px">Helius Pump.fun history unavailable; RugCheck records are shown where available.</div>`) : "";
+  const heliusLine = d.chain === "solana" ? (d.heliusStatus === "checked" || d.heliusStatus === "partial" ? `<div class="dim" style="font-size:11px;margin-top:5px">Helius Pump.fun scan: ${d.heliusCount} matching launches · ${d.heliusScanned} transactions scanned${d.heliusMoreHistory ? " · more history may remain" : ""}. Pump.fun coverage only; other launchpads may not be included.</div>` : `<div class="dim" style="font-size:11px;margin-top:5px">Helius Pump.fun history unavailable${d.heliusError ? " — " + esc(d.heliusError) : ""}; RugCheck records are shown where available.</div>`) : "";
   const link = d.wallet ? (d.chain === "solana" ? `https://solscan.io/account/${encodeURIComponent(d.wallet)}` : (checkLinks(d.chain, d.wallet)[0]?.[1] || "").replace("/token/", "/address/")) : "";
   return `<div class="dep"><div class="h"><span>Deployer wallet${d.launchpad ? " · " + esc(d.launchpad) : ""}</span>${d.wallet ? `<a href="${safe(link)}" target="_blank" rel="noopener"><code>${esc(shortAddr(d.wallet))}</code> ↗</a>` : ""}</div>${line}${heliusLine}</div>`;
 }
