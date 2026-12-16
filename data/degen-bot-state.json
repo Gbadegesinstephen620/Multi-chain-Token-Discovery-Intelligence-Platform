@@ -5,6 +5,29 @@
   ],
   "picks": [
     {
+      "key": "solana:fipaxjcrhw4jaxmvua6con8f9qfnstcbdognrtcepump",
+      "chain": "solana",
+      "address": "FipaxjcrHW4JAXmVua6coN8F9qfNsTCBDoGNRTCepump",
+      "symbol": "BROKBTC",
+      "name": "Brok on Bitcoin",
+      "url": "https://dexscreener.com/solana/85eepg4cq2ocpyzo1ykwgxfuypnyadmvrwgeqmzbi5nc",
+      "pickedAt": 1797462680584,
+      "pickPrice": 0.000668,
+      "pickLiq": 52361.62,
+      "peak": 0.000668,
+      "last": {
+        "price": 0.000668,
+        "liq": 52361.62,
+        "mcap": 667932
+      },
+      "score": 89,
+      "base": {
+        "creatorBal": 0,
+        "top10": 20.683274577834535
+      },
+      "status": "mon"
+    },
+    {
       "key": "solana:obt1zwzdm4cp5uv35ptdcpqairhcahyflpghbcypump",
       "chain": "solana",
       "address": "oBt1ZWZDm4cP5uV35PtdcpqaiRHcaHyfLPGhbCYpump",
@@ -16,16 +39,22 @@
       "pickLiq": 20295.64,
       "peak": 0.0001133,
       "last": {
-        "price": 0.0001133,
-        "liq": 20295.64,
-        "mcap": 113255
+        "price": 0.000001176,
+        "liq": 1254.55,
+        "mcap": 1175,
+        "at": 1797462677498
       },
       "score": 87,
       "base": {
         "creatorBal": 0,
         "top10": 2.3954948430308267
       },
-      "status": "mon"
+      "status": "sell",
+      "sent": {
+        "liq": 1797462677498,
+        "peak": 1797462677498,
+        "pick": 1797462677498
+      }
     },
     {
       "key": "solana:cack7whp7tomtrmfpkeuufx2bz1kjhh2atnfnbq9pump",
@@ -39,10 +68,10 @@
       "pickLiq": 14298.45,
       "peak": 0.0000572,
       "last": {
-        "price": 0.000002618,
-        "liq": 2292.65,
-        "mcap": 2618,
-        "at": 1797438541755
+        "price": 0.000001804,
+        "liq": 1749.58,
+        "mcap": 1805,
+        "at": 1797462677687
       },
       "score": 79,
       "base": {
@@ -51,9 +80,9 @@
       },
       "status": "sell",
       "sent": {
-        "liq": 1797438542214,
-        "peak": 1797438542214,
-        "pick": 1797438542214
+        "liq": 1797462678094,
+        "peak": 1797462678094,
+        "pick": 1797462678094
       }
     },
     {
@@ -68,10 +97,10 @@
       "pickLiq": 41954.72,
       "peak": 0.0001103,
       "last": {
-        "price": 0.000001521,
-        "liq": 1683.73,
-        "mcap": 1521,
-        "at": 1797438542460
+        "price": 0.000001494,
+        "liq": 1661.93,
+        "mcap": 1494,
+        "at": 1797462678279
       },
       "score": 69,
       "base": {
@@ -80,9 +109,9 @@
       },
       "status": "sell",
       "sent": {
-        "liq": 1797438542460,
-        "peak": 1797438542460,
-        "pick": 1797438542460
+        "liq": 1797462678279,
+        "peak": 1797462678279,
+        "pick": 1797462678279
       }
     },
     {
@@ -231,7 +260,7 @@
       }
     }
   ],
-  "lastPickAt": 1797438544280,
+  "lastPickAt": 1797462680584,
   "recentKeys": [
     "solana:c2mumlpuxap7ttsuxnuypg41bphvrnrmzdkfn79xpump",
     "solana:7rruhfq2zfdphom65wdecgn2fzgusz4ezrpt5jynpump",
@@ -256,6 +285,10 @@
     "solana:cack7whp7tomtrmfpkeuufx2bz1kjhh2atnfnbq9pump",
     "bsc:0x6bbcaf6df66bf3d2103006f9cc97532b837e7777",
     "solana:2lj5dygurzg8plzpntvvg97bxnmkbbap1hy1lthp76lk",
-    "solana:obt1zwzdm4cp5uv35ptdcpqairhcahyflpghbcypump"
+    "solana:obt1zwzdm4cp5uv35ptdcpqairhcahyflpghbcypump",
+    "solana:h5kv1l18lbazm1phkfgavius32dlynkxchbc6dczfhwy",
+    "solana:7nmmcqmtjfqszyrofusazudkyvvcnykqecpumaswpump",
+    "solana:fipaxjcrhw4jaxmvua6con8f9qfnstcbdognrtcepump",
+    "solana:21vtacmrgbpbqn8zrrjmgwcc4wkm2dvusbxageq9pump"
   ]
 }
