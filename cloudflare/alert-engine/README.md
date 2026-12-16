@@ -27,6 +27,7 @@ Deploying updated Worker code does not require adding the Helius key to GitHub.
 
 - `GET /health` — reports whether the Helius key and optional Telegram/KV configuration are present. It never returns secret values.
 - `GET /helius-test` — makes a lightweight Solana mainnet `getHealth` RPC request through Helius and returns a sanitized result. It never returns the API key.
+- `GET /helius-pump-history?address=SOLANA_WALLET` — checks up to 3,000 recent wallet transactions for Pump.fun `create` / `create_v2` instructions using Helius Parsed Events. Returns a bounded sample, scan coverage and credits used; results are cached for 15 minutes. This is Pump.fun-only, not a complete all-launchpad history. A partial result must not be treated as a lifetime launch count.
 - `POST /telegram/webhook` — dormant until KV and Telegram secrets are configured.
 
 ## Telegram safety
