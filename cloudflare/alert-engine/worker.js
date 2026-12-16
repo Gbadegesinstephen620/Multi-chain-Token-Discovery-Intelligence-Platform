@@ -36,31 +36,37 @@ async function pumpLaunchHistory(address, apiKey) {
       match: {
         programs: [{
           programId: "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
-          instructions: ["create", "create_v2"]
+          instructions: ["create", "create_v2"],
+          scope: "transaction"
         }]
       },
-      limit: 25,
+      returnShape: "count",
+      limit: 1,
       budget: { maxScannedTransactions: 3000 },
     })
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.error) {
-    throw new Error("Helius launch-history request failed (" + response.status + ")");
+    const err = new Error("Helius scan request failed");
+    err.upstreamStatus = response.status;
+    throw err;
   }
   const scan = data.scan || {};
+  const moreHistory = Boolean(data.paginationToken);
   return {
-    status: data.paginationToken ? "partial" : "checked",
+    status: moreHistory ? "partial" : "checked",
     provider: "Helius",
     network: "Solana mainnet",
     launchpad: "Pump.fun",
     address,
-    sampledLaunches: Array.isArray(data.data) ? data.data.length : 0,
+    sampledLaunches: Number(scan.matchedTransactions || 0),
     matchedTransactions: Number(scan.matchedTransactions || 0),
     scannedTransactions: Number(scan.scannedTransactions || 0),
     creditsCharged: Number(scan.creditsCharged || 0),
-    moreHistory: Boolean(data.paginationToken),
-    note: data.paginationToken
-      ? "Partial history: the scan reached its transaction budget or result limit. A larger history check may find more launches."
+    stoppedOn: scan.stoppedOn || scan.stopped_on || "unknown",
+    moreHistory,
+    note: moreHistory
+      ? "Partial history: the scan returned a pagination token. Additional history may contain more launches."
       : "No further matching Pump.fun create transactions were found in the scanned wallet history."
   };
 }
@@ -166,7 +172,9 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/helius-test") {
       if (!env.HELIUS_API_KEY) {
-        return json({ ok: false, error: "HELIUS_API_KEY secret is not configured." }, 503);
+        return new Response(JSON.stringify({ ok: false, provider: "Helius", error: "HELIUS_API_KEY secret is not configured." }), {
+          status: 503, headers: corsHeaders(origin)
+        });
       }
       try {
         const response = await fetch(`https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(env.HELIUS_API_KEY)}`, {
@@ -199,7 +207,9 @@ export default {
       }
       const address = (url.searchParams.get("address") || "").trim();
       if (!validSolanaAddress(address)) {
-        return json({ ok: false, error: "Provide a valid Solana wallet address in the address query parameter." }, 400);
+        return new Response(JSON.stringify({ ok: false, provider: "Helius", error: "Provide a valid Solana wallet address in the address query parameter." }), {
+          status: 400, headers: corsHeaders(origin)
+        });
       }
       const now = Date.now();
       const cached = launchHistoryCache.get(address);
@@ -225,8 +235,13 @@ export default {
           status: 200, headers: corsHeaders(origin)
         });
       } catch (error) {
-        console.error("Helius launch-history check failed", error && error.message);
-        return new Response(JSON.stringify({ ok: false, provider: "Helius", error: "Launch history is temporarily unavailable. Existing RugCheck results are unchanged." }), {
+        console.error("Helius launch-history check failed", error && error.message, error && error.upstreamStatus);
+        return new Response(JSON.stringify({
+          ok: false,
+          provider: "Helius",
+          error: "Launch history is temporarily unavailable. Existing RugCheck results are unchanged.",
+          upstreamStatus: Number(error && error.upstreamStatus || 0) || null
+        }), {
           status: 502, headers: corsHeaders(origin)
         });
       }
