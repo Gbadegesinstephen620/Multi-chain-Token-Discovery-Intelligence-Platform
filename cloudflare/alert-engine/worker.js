@@ -11,6 +11,65 @@
 const SITE_URL = "https://scangem.github.io/meme-coin-scanner/meme-coin-scanner-v13.html";
 const STATE_KEY = "telegram:state";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
+const launchHistoryCache = new Map();
+const launchHistoryRate = new Map();
+const SITE_ORIGIN = "https://scangem.github.io";
+
+function validSolanaAddress(value) {
+  return typeof value === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
+}
+
+function corsHeaders(origin) {
+  const headers = { ...JSON_HEADERS, "access-control-allow-methods": "GET, OPTIONS", "access-control-allow-headers": "Content-Type" };
+  if (origin === SITE_ORIGIN) headers["access-control-allow-origin"] = SITE_ORIGIN;
+  headers["vary"] = "Origin";
+  return headers;
+}
+
+async function pumpLaunchHistory(address, apiKey) {
+  const url = `https://mainnet.helius-rpc.com/v1/parsed-events/scan?api-key=${encodeURIComponent(apiKey)}`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      address,
+      match: {
+        programs: [{
+          programId: "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+          instructions: ["create", "create_v2"],
+          scope: "address"
+        }]
+      },
+      limit: 25,
+      budget: { maxScannedTransactions: 3000 },
+      returnShape: "transactions",
+      sortOrder: "desc",
+      commitment: "finalized",
+      status: "succeeded"
+    })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.error) {
+    throw new Error("Helius launch-history request failed (" + response.status + ")");
+  }
+  const scan = data.scan || {};
+  return {
+    status: data.paginationToken ? "partial" : "checked",
+    provider: "Helius",
+    network: "Solana mainnet",
+    launchpad: "Pump.fun",
+    address,
+    sampledLaunches: Array.isArray(data.data) ? data.data.length : 0,
+    matchedTransactions: Number(scan.matchedTransactions || 0),
+    scannedTransactions: Number(scan.scannedTransactions || 0),
+    creditsCharged: Number(scan.creditsCharged || 0),
+    moreHistory: Boolean(data.paginationToken),
+    note: data.paginationToken
+      ? "Partial history: the scan reached its transaction budget or result limit. A larger history check may find more launches."
+      : "No further matching Pump.fun create transactions were found in the scanned wallet history."
+  };
+}
+
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
@@ -127,6 +186,54 @@ export default {
         return json({ ok: true, provider: "Helius", network: "Solana mainnet", result: "ok" });
       } catch {
         return json({ ok: false, provider: "Helius", error: "Unable to reach Helius RPC." }, 502);
+      }
+    }
+
+
+    if (url.pathname === "/helius-pump-history" && request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(request.headers.get("Origin")) });
+    }
+
+    if (request.method === "GET" && url.pathname === "/helius-pump-history") {
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== SITE_ORIGIN) {
+        return json({ ok: false, error: "Origin not allowed." }, 403);
+      }
+      if (!env.HELIUS_API_KEY) {
+        return json({ ok: false, error: "HELIUS_API_KEY secret is not configured." }, 503);
+      }
+      const address = (url.searchParams.get("address") || "").trim();
+      if (!validSolanaAddress(address)) {
+        return json({ ok: false, error: "Provide a valid Solana wallet address in the address query parameter." }, 400);
+      }
+      const now = Date.now();
+      const cached = launchHistoryCache.get(address);
+      if (cached && now - cached.at < 15 * 60 * 1000) {
+        return new Response(JSON.stringify({ ok: true, cached: true, ...cached.data }), {
+          status: 200, headers: corsHeaders(origin)
+        });
+      }
+      const client = request.headers.get("CF-Connecting-IP") || "unknown";
+      const rate = launchHistoryRate.get(client) || { at: now, count: 0 };
+      if (now - rate.at > 60 * 1000) { rate.at = now; rate.count = 0; }
+      rate.count += 1;
+      launchHistoryRate.set(client, rate);
+      if (rate.count > 8) {
+        return new Response(JSON.stringify({ ok: false, error: "Rate limit reached. Try again in a minute." }), {
+          status: 429, headers: corsHeaders(origin)
+        });
+      }
+      try {
+        const data = await pumpLaunchHistory(address, env.HELIUS_API_KEY);
+        launchHistoryCache.set(address, { at: now, data });
+        return new Response(JSON.stringify({ ok: true, cached: false, ...data }), {
+          status: 200, headers: corsHeaders(origin)
+        });
+      } catch (error) {
+        console.error("Helius launch-history check failed", error && error.message);
+        return new Response(JSON.stringify({ ok: false, provider: "Helius", error: "Launch history is temporarily unavailable. Existing RugCheck results are unchanged." }), {
+          status: 502, headers: corsHeaders(origin)
+        });
       }
     }
 
