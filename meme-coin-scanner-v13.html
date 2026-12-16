@@ -2002,11 +2002,63 @@ function creatorPct(d){
   const sup = Number(d.token?.supply || 0), bal = Number(d.creatorBalance || 0);
   return sup > 0 ? bal / sup * 100 : 0;
 }
+
+/* ---------- Early buyer retention (Solana public RPC, sampled) ---------- */
+const EARLY_BUYER_RPC = "https://api.mainnet-beta.solana.com";
+const earlyBuyerCache = new Map();
+async function earlyBuyerRetention(mint){
+  const cached = earlyBuyerCache.get(mint);
+  if (cached && Date.now() - cached.at < 15 * 60000) return cached.data;
+  const rpc = async (method, params) => {
+    const res = await fetch(EARLY_BUYER_RPC, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
+    if (!res.ok) throw new Error("Solana RPC HTTP " + res.status);
+    const json = await res.json();
+    if (json.error) throw new Error(json.error.message || "Solana RPC error");
+    return json.result;
+  };
+  const sigs = await rpc("getSignaturesForAddress", [mint,{limit:100}]);
+  if (!Array.isArray(sigs) || sigs.length < 2) return {status:"partial",reason:"Not enough transaction history yet",buyers:0,retained:0,rate:null};
+  const sample = sigs.slice(-8).reverse();
+  const buyers = new Map();
+  for (const item of sample){
+    if (item.err) continue;
+    const tx = await rpc("getTransaction", [item.signature,{encoding:"jsonParsed",maxSupportedTransactionVersion:0}]);
+    if (!tx?.meta || !tx.transaction?.message) continue;
+    const pre = tx.meta.preTokenBalances || [], post = tx.meta.postTokenBalances || [];
+    const owners = new Set([...pre,...post].filter(x => x.mint === mint && x.owner).map(x => x.owner));
+    for (const owner of owners){
+      const before = pre.filter(x => x.mint === mint && x.owner === owner).reduce((n,x)=>n+Number(x.uiTokenAmount?.uiAmount || 0),0);
+      const after = post.filter(x => x.mint === mint && x.owner === owner).reduce((n,x)=>n+Number(x.uiTokenAmount?.uiAmount || 0),0);
+      if (after - before <= 0) continue;
+      const keys = tx.transaction.message.accountKeys || [];
+      const signerIndex = keys.findIndex(k => (typeof k === "string" ? k : k.pubkey) === owner && (typeof k === "string" || k.signer));
+      if (signerIndex < 0) continue;
+      const solDelta = (Number(tx.meta.postBalances?.[signerIndex] || 0) - Number(tx.meta.preBalances?.[signerIndex] || 0)) / 1e9;
+      if (solDelta < -0.005 && !buyers.has(owner)) buyers.set(owner,{owner,signature:item.signature,slot:item.slot});
+    }
+  }
+  const cohort = [...buyers.values()].slice(0,6);
+  if (!cohort.length) return {status:"partial",reason:"No qualifying early buyer transactions found in sampled window",buyers:0,retained:0,rate:null};
+  let retained = 0, checked = 0;
+  for (const buyer of cohort){
+    try {
+      const accounts = await rpc("getTokenAccountsByOwner",[buyer.owner,{mint},{encoding:"jsonParsed"}]);
+      const amount = (accounts?.value || []).reduce((n,a)=>n+Number(a.account?.data?.parsed?.info?.tokenAmount?.uiAmount || 0),0);
+      checked++;
+      if (amount > 0) retained++;
+    } catch(e) {}
+  }
+  const data = {status:checked === cohort.length ? "checked" : "partial",buyers:cohort.length,retained,checked,rate:checked ? retained/checked : null,
+    reason:"Limited recent-signature sample; not proof of insider status"};
+  earlyBuyerCache.set(mint,{at:Date.now(),data});
+  return data;
+}
+
 async function deepCheck(t){
   const c = deepCache.get(t.key);
   if (c && Date.now() - c.at < 10 * 60000) return c.res;
   const good = [], warn = [], bad = [], hard = [];
-  let pts = 0, dep = null, base = {};
+  let pts = 0, dep = null, base = {}, earlyRetention = null;
   const G = (p, m) => { pts += p; good.push(m); }, W = (p, m) => { pts -= p; warn.push(m); }, B = (p, m) => { pts -= p; bad.push(m); };
 
   // market-data reasons
@@ -2050,7 +2102,10 @@ async function deepCheck(t){
     else if (best >= 1e6) G(10, `Deployer has launched ${others.length} other token${others.length > 1 ? "s" : ""}; the best is at ${fmt(best)} market cap now`);
     else if (best >= 1e5) G(4, `Deployer launched ${others.length} before; best is at ${fmt(best)} now`);
     else W(6, `Deployer launched ${others.length} token${others.length > 1 ? "s" : ""} before and all are under ${fmt(Math.max(best, 1e5))} now`);
-    base = {creatorBal:Number(d.creatorBalance || 0), top10, lpPct};
+    earlyRetention = await earlyBuyerRetention(t.address).catch(() => ({status:"unavailable",reason:"Public Solana RPC unavailable or rate-limited",buyers:0,retained:0,rate:null}));
+    if (earlyRetention.status === "checked" && earlyRetention.rate >= 0.7 && earlyRetention.buyers >= 3) G(6, `Early buyer retention: ${earlyRetention.retained}/${earlyRetention.checked} sampled early buyers still hold tokens`);
+    else if (earlyRetention.status === "checked" && earlyRetention.rate < 0.5 && earlyRetention.buyers >= 3) W(5, `Early buyer exit signal: only ${earlyRetention.retained}/${earlyRetention.checked} sampled early buyers still hold`);
+    base = {creatorBal:Number(d.creatorBalance || 0), top10, lpPct, earlyRetention};
   } else if (GOPLUS_CHAIN[t.chain]) {
     const g = await goplus(t.chain, t.address);
     if (!g) throw new Error("GoPlus has no data yet");
@@ -2096,7 +2151,7 @@ async function deepCheck(t){
     {name:"Deployer history", status:deployerChecked ? "checked" : "unavailable"}
   ];
   const verdict = hard.length ? "REJECT" : score >= 80 && confidence >= 80 ? "STRONG CANDIDATE" : score >= PICK_MIN_SCORE ? "WATCH CLOSELY" : "WEAK SETUP";
-  const res = {score, confidence, verdict, coverage, good, warn, bad, hard, dep, base};
+  const res = {score, confidence, verdict, coverage, good, warn, bad, hard, dep, base, earlyRetention};
   deepCache.set(t.key, {at:Date.now(), res});
   return res;
 }
@@ -2254,6 +2309,7 @@ function pickCard(p){
       <div><span>Liquidity</span><b>${fmt(L.liq)}</b></div>
       <div><span>Mkt cap</span><b>${L.mcap ? fmt(L.mcap) : "–"}</b></div>
     </div>
+    ${p.base?.earlyRetention ? `<div class="dim" style="font-size:11px;margin:5px 0 8px"><b>Early Buyer Retention:</b> ${p.base.earlyRetention.status === "checked" ? `${p.base.earlyRetention.retained}/${p.base.earlyRetention.checked} sampled early buyers still holding` : "Insufficient on-chain data"} <span class="dim">· sampled history, not insider proof</span></div>` : ""}
     ${depBlock(p.dep)}
     <ul class="why">${p.why.slice(0, 9).map(([c, m]) => `<li class="${c}">${esc(m)}</li>`).join("")}</ul>
     <div class="pick-actions">
