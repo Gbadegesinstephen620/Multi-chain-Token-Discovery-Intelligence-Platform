@@ -1,42 +1,45 @@
-# SCANGEM Cloudflare Alert Engine — Phase 1
+# SCANGEM Cloudflare Alert Engine
 
-This folder contains the first safe migration step: a Telegram webhook receiver and subscriber store.
+This Worker is deployed from GitHub Actions. It provides a small secure backend foundation for SCANGEM.
 
-## Important migration rule
+## Deployment
 
-**Do not set the Telegram webhook yet.** The existing GitHub Actions bot currently uses Telegram `getUpdates` polling. Telegram polling and webhook delivery cannot be active at the same time. Keep the current bot running until a deliberate cutover plan is ready.
+The repository workflow is `.github/workflows/deploy-cloudflare-worker.yml`. It runs manually from the GitHub Actions tab and deploys this folder using Wrangler.
 
-This phase also does **not** run token discovery or monitoring. It establishes the webhook foundation first; the scanner and monitor migration comes after the Worker is deployed and its storage is tested.
+Required GitHub repository secrets:
 
-## Worker setup
+- `CLOUDFLARE_API_TOKEN` — account-owned Cloudflare API token with Workers Scripts Edit, scoped to the account that owns this Worker.
+- `CLOUDFLARE_ACCOUNT_ID` — that Cloudflare account ID.
 
-1. Create/open the Cloudflare Worker named `scangem-alert-engine`.
-2. In the Worker's **Settings → Variables and Secrets**, add:
-   - Secret `TELEGRAM_BOT_TOKEN`: the existing bot token from BotFather.
-   - Secret `TELEGRAM_WEBHOOK_SECRET`: a newly generated random string of 32+ characters. Keep it private.
-3. Create a Workers KV namespace named `SCANGEM_ALERTS`.
-4. Add a KV binding:
-   - Variable name: `SCANGEM_KV`
-   - KV namespace: `SCANGEM_ALERTS`
-5. Replace the starter Worker code with `worker.js` and deploy.
-6. Open `https://YOUR-WORKER.workers.dev/health`. It should return JSON with `ok: true`, `kvConfigured: true`, `botTokenConfigured: true`, and `webhookSecretConfigured: true`.
+The Wrangler config targets the existing Worker named `scangem-alert-engine`.
+
+## Cloudflare Worker secrets
+
+In the existing Worker, keep these secrets in **Settings → Variables and Secrets**:
+
+- `HELIUS_API_KEY` — already added by the owner. Never put this key in GitHub source code or frontend JavaScript.
+- `TELEGRAM_BOT_TOKEN` — only needed for a future webhook migration.
+- `TELEGRAM_WEBHOOK_SECRET` — only needed for a future webhook migration.
+
+Deploying updated Worker code does not require adding the Helius key to GitHub.
 
 ## Routes
 
-- `GET /health` — reports configuration status without exposing secrets.
-- `POST /telegram/webhook` — accepts Telegram updates only when the Telegram secret-token header matches `TELEGRAM_WEBHOOK_SECRET`.
+- `GET /health` — reports whether the Helius key and optional Telegram/KV configuration are present. It never returns secret values.
+- `GET /helius-test` — makes a lightweight Solana mainnet `getHealth` RPC request through Helius and returns a sanitized result. It never returns the API key.
+- `POST /telegram/webhook` — dormant until KV and Telegram secrets are configured.
 
-## Commands
+## Telegram safety
 
-- `/start` — subscribe the chat in KV.
-- `/stop` — remove the chat from the subscriber list.
-- `/status` — report subscription and synced-pick count.
+**Do not set a Telegram webhook yet.** The existing GitHub Actions bot uses Telegram `getUpdates` polling. Telegram polling and webhook delivery cannot run simultaneously. Keep the current bot and workflow unchanged until a deliberate, tested cutover.
 
-## Not included yet
+The Worker webhook route returns 503 until its KV binding and Telegram secrets exist. This does not affect the existing polling bot.
 
-- Telegram webhook registration / cutover from the existing polling bot.
-- Token discovery, deep safety checks, or continuous token monitoring.
-- Browser Web Push / service worker.
-- Syncing the existing GitHub Actions monitor state into this Worker.
+## Not implemented yet
 
-Do not claim the alert system is fully live until those pieces are implemented and tested.
+- Token discovery or continuous monitoring inside this Worker.
+- Syncing monitor state from the existing GitHub Actions bot.
+- Web Push notifications or service-worker support.
+- Telegram webhook registration or migration.
+
+Do not describe the background alert engine as fully operational until those features are built and tested.
