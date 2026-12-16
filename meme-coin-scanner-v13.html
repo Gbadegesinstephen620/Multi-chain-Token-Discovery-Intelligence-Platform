@@ -907,8 +907,12 @@ function dedupe(items){
     const key = p.chainId + ":" + p.baseToken.address.toLowerCase();
     const cur = best.get(key);
     const merged = (links?.length ? links : cur?.links) || [];
-    if (!cur || (p.liquidity?.usd || 0) > (cur.pair.liquidity?.usd || 0)) best.set(key, {pair:p, links:merged});
-    else cur.links = merged;
+    if (!cur || (p.liquidity?.usd || 0) > (cur.pair.liquidity?.usd || 0)) {
+      best.set(key, {pair:{...p, scangemEarly:!!p.scangemEarly || !!cur?.pair.scangemEarly, scangemLaunchpad:p.scangemLaunchpad || cur?.pair.scangemLaunchpad || "", scangemSource:p.scangemSource || cur?.pair.scangemSource || ""}, links:merged});
+    } else {
+      cur.links = merged;
+      if (p.scangemEarly) { cur.pair.scangemEarly = true; cur.pair.scangemLaunchpad = p.scangemLaunchpad || cur.pair.scangemLaunchpad || ""; cur.pair.scangemSource = p.scangemSource || cur.pair.scangemSource || ""; }
+    }
   }
   return [...best.values()];
 }
@@ -929,7 +933,8 @@ async function fetchLaunchpadFeed(){
     liquidity:{usd:Number(item.liquidityUsd || 0)}, volume:{h24:Number(item.volume24hUsd || 0)},
     priceChange:{}, marketCap:Number(item.marketCapUsd || 0), fdv:Number(item.marketCapUsd || 0),
     pairCreatedAt:item.createdAt || null, url:item.url || "",
-    info:{imageUrl:item.image || item.imageUrl || "", websites:item.url ? [{url:item.url}] : [], socials:[]}
+    info:{imageUrl:item.image || item.imageUrl || "", websites:item.url ? [{url:item.url}] : [], socials:[]},
+    scangemEarly:true, scangemLaunchpad:item.launchpad || "", scangemSource:item.source || ""
   })).filter(p => p.baseToken.address && p.chainId);
   return {pairs, feed};
 }
@@ -971,7 +976,8 @@ function detectLaunchpad(dexId){
 function toRow({pair, links}){
   const pc = pair.priceChange || {}, v = pair.volume || {}, tx = pair.txns || {};
   const t = {
-    chain:pair.chainId, dexId:String(pair.dexId || "").toLowerCase(), launchpad:detectLaunchpad(pair.dexId),
+    chain:pair.chainId, dexId:String(pair.dexId || "").toLowerCase(), launchpad:detectLaunchpad(pair.dexId || pair.scangemLaunchpad),
+    isEarlyLaunch:!!pair.scangemEarly, launchSource:pair.scangemSource || "", 
     name:pair.baseToken.name || pair.baseToken.symbol || "Unknown", symbol:pair.baseToken.symbol || "", address:pair.baseToken.address,
     quote:pair.quoteToken?.symbol || "",
     price:pair.priceUsd, liq:pair.liquidity?.usd || 0, mcap:pair.marketCap || pair.fdv || 0, fdv:pair.fdv || 0,
@@ -1067,7 +1073,8 @@ function passes(t, now, ignoreChain){
   if (S.tab === "watch" && !watchlist.has(t.key)) return "tab";
   const maxAge = (S.tab === "new" ? Math.min(6, +S.age || 72) : (+S.age || 72)) * 3600000;
   if (!t.created || now - t.created > maxAge) return "old";
-  if (t.liq < (+S.liq || 0)) return "liq";
+  // Keep fresh launch announcements visible while pool/liquidity indexing is pending.
+  if (t.liq < (+S.liq || 0) && !(t.isEarlyLaunch && !(t.liq > 0))) return "liq";
   if (t.vol24 < (+S.volume || 0)) return "volume";
   if (+S.mcapMin && t.mcap < +S.mcapMin) return "mcap";
   if (+S.mcapMax && t.mcap > +S.mcapMax) return "mcap";
