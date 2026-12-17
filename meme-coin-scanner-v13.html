@@ -508,7 +508,104 @@ thead th{background:rgba(16,18,25,.94);-webkit-backdrop-filter:blur(12px);backdr
 
 .dg-performance{margin:12px 0;padding:12px;border:1px solid var(--line-2);border-radius:12px;background:var(--panel)}.perf-head,.perf-row,.perf-stats{display:flex;justify-content:space-between;align-items:center;gap:12px}.perf-head{font-size:13px;margin-bottom:10px}.perf-stats{justify-content:flex-start;margin-bottom:10px}.perf-stats>span{display:flex;flex-direction:column;gap:3px;padding:8px 10px;border-radius:9px;background:var(--panel-2);min-width:0}.perf-stats small,.perf-row small{display:block;color:var(--muted);font-size:10px}.perf-list{display:grid;gap:7px;margin-bottom:9px}.perf-row{padding:7px 0;border-top:1px solid var(--line-2);font-size:12px}.perf-result{text-align:right;font-weight:700}.perf-result small{font-weight:400}.perf-result.up,.up{color:var(--up)}.perf-result.down,.down{color:var(--down)}.dg-performance>small{font-size:10px;line-height:1.5}
 @media(max-width:860px){.dg-performance{width:100%;min-width:0;box-sizing:border-box}.perf-head{align-items:flex-start;flex-wrap:wrap}.perf-head>span{max-width:100%;overflow-wrap:anywhere}.perf-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.perf-stats>span{min-width:0}.perf-row{align-items:flex-start;min-width:0}.perf-row>span:first-child{min-width:0;overflow-wrap:anywhere}.perf-result{flex:0 0 auto;white-space:nowrap}.dg-head>#dgSub{flex:1 1 100%;min-width:0;overflow-wrap:anywhere}.dg-head>.spacer{display:none}}
-@media(max-width:420px){.dg-performance{padding:10px}.perf-head{font-size:12px}.perf-stats>span{padding:7px}.perf-row{gap:8px;font-size:11px}.perf-row small{overflow-wrap:anywhere}}</style>
+@media(max-width:420px){.dg-performance{padding:10px}.perf-head{font-size:12px}.perf-stats>span{padding:7px}.perf-row{gap:8px;font-size:11px}.perf-row small{overflow-wrap:anywhere}}
+/* ---------- SCANGEM touch-device responsive layout ---------- */
+/* Use pointer capability as well as viewport width. Android browsers can
+   report a desktop-sized layout viewport even when running on a phone. */
+@media (pointer:coarse), (max-width:860px) {
+  html,body{width:100%;max-width:100%;overflow-x:hidden}
+  body{font-size:13px}
+  .topbar{width:100%;max-width:100%;overflow:visible}
+  .topbar-in{width:100%;max-width:100%;padding:9px 12px;gap:9px;flex-wrap:wrap}
+  .brand{flex:0 0 auto;gap:8px}
+  .brand b{font-size:14px}
+  .brand .ver{font-size:9px}
+  .live{font-size:10px;gap:5px}
+  .topbar-in>.spacer{display:none}
+  .topbar .hide-m{display:none!important}
+  .topbar-in .searchbox{order:10;display:block;flex:1 1 100%;width:100%;max-width:none;min-width:0}
+  .searchbox input{height:40px;font-size:14px}
+  main{width:100%;max-width:100%;padding:12px 12px calc(100px + env(safe-area-inset-bottom))}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr));width:100%;margin-bottom:12px}
+  .kpi{display:block!important;min-width:0;padding:9px 10px}
+  .kpi .v{font-size:16px}
+  .bar{width:100%;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .bar>.tabs{order:0;flex:1 1 100%;width:100%;max-width:100%;min-width:0}
+  .tabs{width:100%;max-width:100%;overflow-x:auto;flex-wrap:nowrap}
+  .tab{flex:0 0 auto;padding:0 10px;font-size:12px}
+  .bar>.seg{order:1;flex:1 1 auto;min-width:0;justify-content:space-around}
+  .seg button{flex:1 1 0;min-width:0;padding:0 5px}
+  #filtersBtn{order:2;flex:0 0 auto}
+  #sortM{order:3;max-width:100%;min-width:0}
+  .chips{width:100%;max-width:100%;overflow-x:auto}
+  .activefilters{width:100%;max-width:100%}
+  .notice{width:100%;max-width:100%;overflow-wrap:anywhere}
+  .panel.tbl{display:none!important}
+  .cards{display:grid!important;width:100%;grid-template-columns:minmax(0,1fr);gap:9px}
+  .card{min-width:0;width:100%;padding:11px}
+  .card-top,.card-foot{min-width:0;flex-wrap:wrap}
+  .card-top .tok{min-width:0;flex:1 1 150px}
+  .card-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+  .card-grid div{padding:7px 6px;min-width:0}
+  .card-grid b{font-size:11px}
+  .cards-tools{display:flex!important;flex-wrap:wrap}
+  .cards-tools .btn{flex:1 1 auto}
+  .portfolio{width:100%;max-width:100%;padding:12px;margin-bottom:12px}
+  .portfolio-head{gap:8px}
+  .portfolio-head h2{font-size:15px}
+  .portfolio-head .spacer{display:none}
+  .portfolio-head .btn{margin-left:auto}
+  .portfolio-form{grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:7px}
+  .portfolio-form select,.portfolio-form input{min-width:0;width:100%;font-size:12px}
+  .portfolio-form input[name="address"]{grid-column:1/-1}
+  .portfolio-form button{grid-column:1/-1;width:100%}
+  .portfolio-summary{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+  .portfolio-summary>div{min-width:0;padding:7px}
+  .portfolio-summary b{font-size:11px}
+  .portfolio-item{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+  .portfolio-item .pi-name,.portfolio-actions{grid-column:1/-1}
+  .portfolio-item .pi-metric{min-width:0}
+  .portfolio-actions{justify-content:flex-start}
+  .degen{width:100%;max-width:100%;margin-bottom:12px}
+  .dg-head{align-items:flex-start;gap:8px;padding:11px 12px}
+  .dg-head h2{flex:1 1 100%;font-size:14px}
+  .dg-head #dgSub{order:3;flex:1 1 100%;min-width:0;overflow-wrap:anywhere}
+  .dg-head .spacer{display:none}
+  .dg-head .btn{flex:1 1 auto}
+  .dg-body{padding:10px;min-width:0}
+  .picks{grid-template-columns:minmax(0,1fr);width:100%;min-width:0}
+  .pick{width:100%;min-width:0;padding:12px}
+  .pick-top{min-width:0;gap:8px}
+  .pick-top .tok{min-width:0}
+  .pick-status{min-width:0;gap:6px}
+  .pick-status .dim{margin-left:0;overflow-wrap:anywhere}
+  .pnum{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pick-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pick-actions .btn{min-width:0;white-space:normal;padding:0 7px}
+  .pick-actions .btn:last-child{grid-column:1/-1}
+  .dg-performance{width:100%;max-width:100%;min-width:0;padding:10px}
+  .perf-head,.perf-row{min-width:0;flex-wrap:wrap;overflow-wrap:anywhere}
+  .perf-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .drawer,.drawer.narrow{top:auto;right:0;bottom:0;left:0;width:100%;max-width:100%;height:auto;max-height:92dvh;border-left:0;border-top:1px solid var(--line);border-radius:18px 18px 0 0;transform:translateY(102%)}
+  .drawer.open{transform:none}
+  .dh,.db,.df{min-width:0}
+  .db{overflow-x:hidden;overscroll-behavior:contain}
+  .mobilebar{display:flex!important;left:8px;right:8px;bottom:max(8px,env(safe-area-inset-bottom));gap:5px;padding:5px}
+  .mobilebar .btn{min-width:0;flex:1 1 0;height:42px;padding:0 5px;font-size:11px;white-space:nowrap}
+  .disclaimer{max-width:100%;overflow-wrap:anywhere}
+}
+@media (pointer:coarse) and (max-width:520px), (max-width:520px) {
+  main{padding-left:10px;padding-right:10px}
+  .topbar-in{padding-left:10px;padding-right:10px}
+  .kpi .k{font-size:10px}
+  .kpi .v{font-size:14px}
+  .card-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tfgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .portfolio-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .follow-card{padding:24px 18px}
+}
+
+</style>
 </head>
 <body class="follow-locked">
 
