@@ -506,7 +506,7 @@ thead th{background:rgba(16,18,25,.94);-webkit-backdrop-filter:blur(12px);backdr
   .panel,.card,.pick{box-shadow:0 8px 22px rgba(0,0,0,.16),inset 0 1px 0 rgba(255,255,255,.04)}
 }
 
-</style>
+.dg-performance{margin:12px 0;padding:12px;border:1px solid var(--line-2);border-radius:12px;background:var(--panel)}.perf-head,.perf-row,.perf-stats{display:flex;justify-content:space-between;align-items:center;gap:12px}.perf-head{font-size:13px;margin-bottom:10px}.perf-stats{justify-content:flex-start;margin-bottom:10px}.perf-stats>span{display:flex;flex-direction:column;gap:3px;padding:8px 10px;border-radius:9px;background:var(--panel-2);min-width:0}.perf-stats small,.perf-row small{display:block;color:var(--muted);font-size:10px}.perf-list{display:grid;gap:7px;margin-bottom:9px}.perf-row{padding:7px 0;border-top:1px solid var(--line-2);font-size:12px}.perf-result{text-align:right;font-weight:700}.perf-result small{font-weight:400}.perf-result.up,.up{color:var(--up)}.perf-result.down,.down{color:var(--down)}.dg-performance>small{font-size:10px;line-height:1.5}</style>
 </head>
 <body class="follow-locked">
 
@@ -598,6 +598,7 @@ thead th{background:rgba(16,18,25,.94);-webkit-backdrop-filter:blur(12px);backdr
     </div>
     <div class="dg-body">
       <div class="picks" id="picks"></div>
+      <section id="dgPerformance" class="dg-performance" aria-live="polite"></section>
       <details id="dgFeedBox"><summary class="dim" style="cursor:pointer;font-size:12px">Alert history (<span id="feedCount">0</span>)</summary><div class="feed" id="feed"></div></details>
       <p class="dg-note"><b>How picks work:</b> every scan, the top movers (fresh, liquid, more buys than sells, with socials) get a deep check. On Solana that's <a href="https://rugcheck.xyz" target="_blank" rel="noopener">RugCheck</a> (mint/freeze authority, LP lock, top holders, insiders, the deployer wallet's past launches). On EVM chains it's <a href="https://gopluslabs.io" target="_blank" rel="noopener">GoPlus</a> (honeypot, taxes, owner powers, holders). A token is only picked if it passes every hard check. Alerts work while this page is open. <b>Not financial advice. A pick is a screen result, not a promise. Do your own research.</b></p>
     </div>
@@ -1907,6 +1908,608 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && au
    DEGEN MODE: pick one token, explain why, monitor it, alert to sell
    ========================================================= */
 const DEGEN_KEY = "mcs_v13_degen";
+const DEGEN_PERF_KEY = "scangem_degen_performance_v1";
+let perfHistory = [];
+try { perfHistory = JSON.parse(localStorage.getItem(DEGEN_PERF_KEY) || "[]"); if (!Array.isArray(perfHistory)) perfHistory = []; } catch(e) { perfHistory = []; }
+function savePerf(){ try { localStorage.setItem(DEGEN_PERF_KEY, JSON.stringify(perfHistory.slice(0,100))); } catch(e) {} }
+function renderPerformance(){
+ const el=$("dgPerformance"); if(!el)return;
+ const measured=perfHistory.filter(x=>x.samples&&x.samples["24h"]).map(x=>Number(x.samples["24h"].changePct)).filter(Number.isFinite);
+ const wins=measured.filter(x=>x>0).length, avg=measured.length?measured.reduce((a,b)=>a+b,0)/measured.length:null;
+ const rows=perfHistory.slice(0,8).map(x=>{const last=["24h","12h","6h","1h"].map(k=>x.samples&&x.samples[k]).find(Boolean);const change=last?Number(last.changePct):null;const done=["1h","6h","12h","24h"].filter(k=>x.samples&&x.samples[k]).length;return '<div class="perf-row"><span><b>
+const DEGEN_MS = 60000;            // scan + monitor cadence while degen mode is on
+const PICK_MIN_SCORE = 65;
+const GOPLUS_CHAIN = {ethereum:"1",bsc:"56",base:"8453",arbitrum:"42161",polygon:"137",optimism:"10",avalanche:"43114"};
+let degenOn = false;
+let picks = [];                    // {key,chain,address,symbol,name,img,pairAddress,url,pickedAt,pickPrice,pickLiq,peak,last,score,why,dep,copied,status,alerts,lastAlert,base}
+let feed = [];
+const deepCache = new Map();       // key -> {at, res}
+let degenBusy = false, monitorTimer = null, checkTick = 0;
+
+const shortAddr = a => a ? String(a).slice(0,4) + "…" + String(a).slice(-4) : "";
+const nowT = () => new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+
+function saveDegen(){ try { localStorage.setItem(DEGEN_KEY, JSON.stringify({on:degenOn, picks, feed:feed.slice(0,60)})); } catch(e) {} }
+const UNCLAIMED_PICK_TTL = 5 * 60 * 1000;
+function expireUnclaimedPicks(){
+  const now = Date.now();
+  const before = picks.length;
+  picks = picks.filter(p => p.copied || now - Number(p.pickedAt || now) < UNCLAIMED_PICK_TTL);
+  if (picks.length !== before) { saveDegen(); renderDegen(); }
+  return before - picks.length;
+}
+function removeDegenPick(key){
+  const before = picks.length;
+  picks = picks.filter(p => p.key !== key);
+  if (picks.length !== before) { saveDegen(); renderDegen(); toast("Token removed from Degen monitoring"); }
+}
+function loadDegen(){ try { const d = JSON.parse(localStorage.getItem(DEGEN_KEY) || "null"); if (d) { picks = d.picks || []; feed = d.feed || []; return !!d.on; } } catch(e) {} return false; }
+
+/* ---------- Notifications ---------- */
+function beep(kind){
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const tones = kind === "sell" ? [880, 660, 440] : [660, 880];
+    tones.forEach((f, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; o.type = "sine";
+      g.gain.setValueAtTime(.0001, ctx.currentTime + i * .16); g.gain.exponentialRampToValueAtTime(.18, ctx.currentTime + i * .16 + .02); g.gain.exponentialRampToValueAtTime(.0001, ctx.currentTime + i * .16 + .15);
+      o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + i * .16); o.stop(ctx.currentTime + i * .16 + .16); });
+    setTimeout(() => ctx.close(), 900);
+  } catch(e) {}
+}
+function notify(title, body, kind, key){
+  feed.unshift({t:Date.now(), title, body, kind, key});
+  feed = feed.slice(0, 60);
+  toast(title);
+  beep(kind);
+  try {
+    if ("Notification" in window && Notification.permission === "granted") {
+      const n = new Notification(title, {body, tag:(key || "mcs") + ":" + kind, renotify:true, icon:"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%237c5cff'/%3E%3C/svg%3E"});
+      n.onclick = () => { window.focus(); n.close(); $("degen").scrollIntoView({behavior:"smooth"}); };
+    }
+  } catch(e) {}
+  saveDegen();
+  renderDegen();
+}
+async function askPermission(){
+  if (!("Notification" in window)) { toast("This browser doesn't support notifications. Alerts will show on the page."); return false; }
+  if (Notification.permission === "granted") return true;
+  if (Notification.permission === "denied") { toast("Notifications are blocked. Allow them in your browser site settings."); return false; }
+  try { return (await Notification.requestPermission()) === "granted"; } catch(e) { return false; }
+}
+
+/* ---------- Step 1: shortlist movers ---------- */
+function moverScore(t){
+  const now = Date.now();
+  const ageH = t.created ? (now - t.created) / 3600000 : 99;
+  const h1 = t.tx.h1, m5 = t.tx.m5;
+  if (ageH > 24 || t.liq < 8000 || (t.vol.h1 || 0) < 5000) return -1;
+  if (!h1 || h1.b + h1.s < 40) return -1;
+  if (t.risk.cls === "high") return -1;
+  if (!(t.hasX || t.socials.telegram || t.socials.website)) return -1;
+  const br1 = h1.b / (h1.b + h1.s);
+  const br5 = m5 && m5.b + m5.s >= 8 ? m5.b / (m5.b + m5.s) : br1;
+  if (br1 < .52) return -1;
+  const c1 = typeof t.chg.h1 === "number" ? t.chg.h1 : 0;
+  const c5 = typeof t.chg.m5 === "number" ? t.chg.m5 : 0;
+  if (c1 <= 0 || c5 < -15) return -1;
+  const turnover = Math.min(3, (t.vol.h1 || 0) / Math.max(1, t.liq));
+  return br1 * 40 + br5 * 20 + Math.min(c1, 200) / 10 + turnover * 8 + Math.max(0, 6 - ageH) * 1.5 + Math.log10(t.liq) * 2;
+}
+
+// Early-launch route: independent of top-mover ranking, but still requires a live pool and real activity.
+function earlyLaunchScore(t){
+  if (!t.isEarlyLaunch || t.chain !== "solana") return -1;
+  const ageH = t.created ? (Date.now() - t.created) / 3600000 : 99;
+  if (ageH < 0 || ageH > 6 || t.risk.cls === "high" || t.liq < 3000) return -1;
+  const h1 = t.tx.h1, m5 = t.tx.m5;
+  const trades1h = h1 ? h1.b + h1.s : 0, trades5m = m5 ? m5.b + m5.s : 0;
+  if (trades1h < 8 && trades5m < 3 && (t.vol.h1 || 0) < 1000) return -1;
+  return 60 + Math.max(0, 6 - ageH) * 4 + Math.min(20, Math.log10(Math.max(1,t.liq)) * 2) + Math.min(12, trades1h / 2) + Math.min(8, (t.vol.h1 || 0) / 1000);
+}
+
+/* ---------- Step 2: deep safety + deployer check ---------- */
+async function rugcheck(addr){
+  const r = await fetch(`https://api.rugcheck.xyz/v1/tokens/${encodeURIComponent(addr)}/report`);
+  if (!r.ok) throw new Error("RugCheck HTTP " + r.status);
+  return r.json();
+}
+async function goplus(chain, addr){
+  const id = GOPLUS_CHAIN[chain];
+  const r = await fetch(`https://api.gopluslabs.io/api/v1/token_security/${id}?contract_addresses=${encodeURIComponent(addr)}`);
+  if (!r.ok) throw new Error("GoPlus HTTP " + r.status);
+  const d = await r.json();
+  const res = d.result || {};
+  return res[addr.toLowerCase()] || res[addr] || null;
+}
+
+/* ---------- Helius Pump.fun deployer history ---------- */
+const HELIUS_HISTORY_URL = "https://scangem-alert-engine.gbadegesinstephen620.workers.dev/helius-pump-history";
+const heliusHistoryCache = new Map();
+async function heliusPumpHistory(wallet){
+  const cached = heliusHistoryCache.get(wallet);
+  if (cached && Date.now() - cached.at < 15 * 60 * 1000) return cached.data;
+  const response = await fetch(`${HELIUS_HISTORY_URL}?address=${encodeURIComponent(wallet)}`);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.ok || data.provider !== "Helius") {
+    const detail = data.upstreamStatus ? " (upstream HTTP " + data.upstreamStatus + ")" : "";
+    throw new Error((data.error || "Helius history unavailable") + detail);
+  }
+  const result = {
+    status: data.status === "checked" || data.status === "partial" ? data.status : "unavailable",
+    launches: Math.max(0, Number(data.matchedTransactions || data.sampledLaunches || 0)),
+    scanned: Math.max(0, Number(data.scannedTransactions || 0)),
+    moreHistory: Boolean(data.moreHistory)
+  };
+  heliusHistoryCache.set(wallet, {at:Date.now(), data:result});
+  return result;
+}
+function solTop10(d){
+  const known = d.knownAccounts || {};
+  const isPool = h => ["AMM","LOCKER"].includes(known[h.owner]?.type) || ["AMM","LOCKER"].includes(known[h.address]?.type);
+  return (d.topHolders || []).filter(h => !isPool(h)).slice(0, 10).reduce((a, h) => a + (h.pct || 0), 0);
+}
+function creatorPct(d){
+  const sup = Number(d.token?.supply || 0), bal = Number(d.creatorBalance || 0);
+  return sup > 0 ? bal / sup * 100 : 0;
+}
+
+/* ---------- Early buyer retention (Solana public RPC, sampled) ---------- */
+const EARLY_BUYER_RPC = "https://api.mainnet-beta.solana.com";
+const earlyBuyerCache = new Map();
+async function earlyBuyerRetention(mint){
+  const cached = earlyBuyerCache.get(mint);
+  if (cached && Date.now() - cached.at < 15 * 60000) return cached.data;
+  const rpc = async (method, params) => {
+    const res = await fetch(EARLY_BUYER_RPC, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({jsonrpc:"2.0",id:1,method,params})});
+    if (!res.ok) throw new Error("Solana RPC HTTP " + res.status);
+    const json = await res.json();
+    if (json.error) throw new Error(json.error.message || "Solana RPC error");
+    return json.result;
+  };
+  const sigs = await rpc("getSignaturesForAddress", [mint,{limit:100}]);
+  if (!Array.isArray(sigs) || sigs.length < 2) return {status:"partial",reason:"Not enough transaction history yet",buyers:0,retained:0,rate:null};
+  const sample = sigs.slice(-8).reverse();
+  const buyers = new Map();
+  for (const item of sample){
+    if (item.err) continue;
+    const tx = await rpc("getTransaction", [item.signature,{encoding:"jsonParsed",maxSupportedTransactionVersion:0}]);
+    if (!tx?.meta || !tx.transaction?.message) continue;
+    const pre = tx.meta.preTokenBalances || [], post = tx.meta.postTokenBalances || [];
+    const owners = new Set([...pre,...post].filter(x => x.mint === mint && x.owner).map(x => x.owner));
+    for (const owner of owners){
+      const before = pre.filter(x => x.mint === mint && x.owner === owner).reduce((n,x)=>n+Number(x.uiTokenAmount?.uiAmount || 0),0);
+      const after = post.filter(x => x.mint === mint && x.owner === owner).reduce((n,x)=>n+Number(x.uiTokenAmount?.uiAmount || 0),0);
+      if (after - before <= 0) continue;
+      const keys = tx.transaction.message.accountKeys || [];
+      const signerIndex = keys.findIndex(k => (typeof k === "string" ? k : k.pubkey) === owner && (typeof k === "string" || k.signer));
+      if (signerIndex < 0) continue;
+      const solDelta = (Number(tx.meta.postBalances?.[signerIndex] || 0) - Number(tx.meta.preBalances?.[signerIndex] || 0)) / 1e9;
+      if (solDelta < -0.005 && !buyers.has(owner)) buyers.set(owner,{owner,signature:item.signature,slot:item.slot});
+    }
+  }
+  const cohort = [...buyers.values()].slice(0,6);
+  if (!cohort.length) return {status:"partial",reason:"No qualifying early buyer transactions found in sampled window",buyers:0,retained:0,rate:null};
+  let retained = 0, checked = 0;
+  for (const buyer of cohort){
+    try {
+      const accounts = await rpc("getTokenAccountsByOwner",[buyer.owner,{mint},{encoding:"jsonParsed"}]);
+      const amount = (accounts?.value || []).reduce((n,a)=>n+Number(a.account?.data?.parsed?.info?.tokenAmount?.uiAmount || 0),0);
+      checked++;
+      if (amount > 0) retained++;
+    } catch(e) {}
+  }
+  const data = {status:checked === cohort.length ? "checked" : "partial",buyers:cohort.length,retained,checked,rate:checked ? retained/checked : null,
+    reason:"Limited recent-signature sample; not proof of insider status"};
+  earlyBuyerCache.set(mint,{at:Date.now(),data});
+  return data;
+}
+
+async function deepCheck(t){
+  const c = deepCache.get(t.key);
+  if (c && Date.now() - c.at < 10 * 60000) return c.res;
+  const good = [], warn = [], bad = [], hard = [];
+  let pts = 0, dep = null, base = {}, earlyRetention = null;
+  const G = (p, m) => { pts += p; good.push(m); }, W = (p, m) => { pts -= p; warn.push(m); }, B = (p, m) => { pts -= p; bad.push(m); };
+
+  // market-data reasons
+  const h1 = t.tx.h1, br = h1 ? Math.round(h1.b / (h1.b + h1.s) * 100) : 0;
+  if (br >= 60) G(8, `Strong buy pressure: ${br}% of the last hour's ${h1.b + h1.s} trades are buys`);
+  else G(3, `More buys than sells: ${br}% buys in the last hour`);
+  if (t.chg.h1 > 0) G(Math.min(8, t.chg.h1 / 15), `Up ${pct(t.chg.h1)} in 1h with ${fmt(t.vol.h1)} volume`);
+  if (t.liq >= 50000) G(8, `Healthy liquidity: ${fmt(t.liq)}`); else if (t.liq >= 20000) G(4, `OK liquidity: ${fmt(t.liq)}`); else W(4, `Thin liquidity: ${fmt(t.liq)}`);
+  if (t.hasX && t.socials.telegram) G(4, "Has both X and Telegram"); else if (t.hasX) G(2, "Has an X account");
+  if (t.mcap && t.liq && t.mcap / t.liq > 25) W(6, `Market cap is ${Math.round(t.mcap / t.liq)}x liquidity: price can drop fast on sells`);
+
+  if (t.chain === "solana") {
+    const d = await rugcheck(t.address);
+    if (d.rugged) hard.push("RugCheck marks this token as rugged");
+    if (d.mintAuthority) hard.push("Mint authority is still on: the dev can print more tokens");
+    if (d.freezeAuthority) hard.push("Freeze authority is still on: the dev can freeze your wallet");
+    else if (!d.mintAuthority) G(8, "Mint and freeze authority are both off");
+    const lpPct = Math.max(0, ...(d.markets || []).map(m => Number(m.lp?.lpLockedPct || 0)));
+    if (lpPct >= 90) G(10, `Liquidity is ${Math.round(lpPct)}% locked or burned`);
+    else if (lpPct >= 50) W(5, `Only ${Math.round(lpPct)}% of liquidity is locked`);
+    else B(12, `Liquidity is mostly unlocked (${Math.round(lpPct)}% locked): the dev could pull it`);
+    const top10 = solTop10(d);
+    if (top10 > 50) hard.push(`Top 10 wallets hold ${top10.toFixed(0)}% of supply`);
+    else if (top10 > 30) W(6, `Top 10 wallets hold ${top10.toFixed(0)}% of supply`);
+    else G(8, `Supply is spread out: top 10 wallets hold ${top10.toFixed(0)}%`);
+    const ins = Number(d.graphInsidersDetected || 0);
+    if (ins >= 25) hard.push(`${ins} linked insider wallets detected`);
+    else if (ins >= 8) W(6, `${ins} linked insider wallets detected`);
+    if ((d.totalHolders || 0) >= 500) G(4, `${Number(d.totalHolders).toLocaleString()} holders`);
+    for (const r of (d.risks || [])) if (r.level === "danger" && !/liquidity|holder/i.test(r.name)) B(10, "RugCheck: " + r.name);
+    const cp = creatorPct(d);
+    if (cp > 10) hard.push(`Deployer still holds ${cp.toFixed(1)}% of supply`);
+    else if (cp > 3) W(5, `Deployer still holds ${cp.toFixed(1)}% of supply`);
+    // Combine RugCheck creator-token evidence with the server-side Helius Pump.fun scan.
+    const others = (d.creatorTokens || []).filter(x => x.mint !== t.address);
+    const best = others.reduce((m, x) => Math.max(m, Number(x.marketCap || 0)), 0);
+    let pumpHistory = null;
+    if (d.creator) pumpHistory = await heliusPumpHistory(d.creator).catch(error => ({status:"unavailable", error:String(error?.message || "Request failed")}));
+    const launchCount = Math.max(others.length, pumpHistory?.launches || 0);
+    dep = {wallet:d.creator || "", count:launchCount, rugcheckCount:others.length, heliusCount:pumpHistory?.launches ?? null, heliusStatus:pumpHistory?.status || "unavailable", heliusError:pumpHistory?.error || "", heliusScanned:pumpHistory?.scanned || 0, heliusMoreHistory:Boolean(pumpHistory?.moreHistory), best, holdPct:cp, chain:"solana", launchpad:d.launchpad?.name || ""};
+    if (!d.creator) W(2, "Deployer wallet not reported");
+    else if (launchCount >= 8) hard.push(`Serial deployer: wallet ${shortAddr(d.creator)} has at least ${launchCount} other launches recorded`);
+    else if (launchCount > 0 && best >= 1e6) G(10, `Deployer has ${launchCount} other launch${launchCount > 1 ? "es" : ""} recorded; best RugCheck token is at ${fmt(best)} market cap now`);
+    else if (launchCount > 0 && best >= 1e5) G(4, `Deployer has ${launchCount} other launches recorded; best RugCheck token is at ${fmt(best)} now`);
+    else if (launchCount > 0) W(6, `Deployer has ${launchCount} other launches recorded; review their history carefully`);
+    else if (pumpHistory?.status === "checked") G(1, `No other launches found in RugCheck records or the scanned Pump.fun history (${pumpHistory.scanned} transactions checked); this is not proof of a first-ever launch`);
+    else W(2, "Deployer launch history is incomplete; no first-launch conclusion can be made");
+    earlyRetention = await earlyBuyerRetention(t.address).catch(() => ({status:"unavailable",reason:"Public Solana RPC unavailable or rate-limited",buyers:0,retained:0,rate:null}));
+    if (earlyRetention.status === "checked" && earlyRetention.rate >= 0.7 && earlyRetention.buyers >= 3) G(3, `Early buyer retention signal: ${earlyRetention.retained}/${earlyRetention.checked} sampled early buyers still hold tokens`);
+    else if (earlyRetention.status === "checked" && earlyRetention.rate < 0.5 && earlyRetention.buyers >= 3) W(3, `Early buyer exit signal: only ${earlyRetention.retained}/${earlyRetention.checked} sampled early buyers still hold`);
+    base = {creatorBal:Number(d.creatorBalance || 0), top10, lpPct, earlyRetention};
+  } else if (GOPLUS_CHAIN[t.chain]) {
+    const g = await goplus(t.chain, t.address);
+    if (!g) throw new Error("GoPlus has no data yet");
+    if (g.is_honeypot === "1") hard.push("Honeypot: you may not be able to sell");
+    if (g.cannot_sell_all === "1") hard.push("You can't sell your whole balance");
+    const bt = Number(g.buy_tax || 0) * 100, st = Number(g.sell_tax || 0) * 100;
+    if (st > 10 || bt > 10) hard.push(`High tax: buy ${bt.toFixed(0)}%, sell ${st.toFixed(0)}%`);
+    else if (st > 0 || bt > 0) W(3, `Tax: buy ${bt.toFixed(1)}%, sell ${st.toFixed(1)}%`);
+    else G(6, "No buy or sell tax");
+    if (g.is_mintable === "1") B(10, "Owner can mint more tokens");
+    if (g.owner_change_balance === "1" || g.hidden_owner === "1" || g.can_take_back_ownership === "1") hard.push("Owner has dangerous powers (can change balances or reclaim ownership)");
+    if (g.is_open_source === "0") B(8, "Contract source is not verified");
+    if (g.is_honeypot === "0" && g.is_open_source === "1") G(6, "Not a honeypot and contract is verified");
+    const holders = (g.holders || []).filter(h => !h.is_locked && !/0x0{30,}|dead/i.test(h.address) && h.is_contract !== 1).slice(0, 10);
+    const top10 = holders.reduce((a, h) => a + Number(h.percent || 0) * 100, 0);
+    if (top10 > 50) hard.push(`Top 10 wallets hold ${top10.toFixed(0)}% of supply`);
+    else if (top10 > 30) W(6, `Top 10 wallets hold ${top10.toFixed(0)}% of supply`);
+    else if (holders.length && top10 >= 2) G(6, `Top 10 wallets hold ${top10.toFixed(0)}%`);
+    if (!holders.length || top10 < 2) W(10, "Holder data looks incomplete, so whale risk is unknown");
+    const lpLocked = (g.lp_holders || []).filter(h => h.is_locked === 1 || /0x0{30,}|dead/i.test(h.address)).reduce((a, h) => a + Number(h.percent || 0) * 100, 0);
+    if (!g.lp_holders?.length) W(8, "LP lock status is unknown");
+    else { if (lpLocked >= 90) G(10, `Liquidity is ${lpLocked.toFixed(0)}% locked or burned`); else if (lpLocked < 50) B(12, `Liquidity is mostly unlocked (${lpLocked.toFixed(0)}% locked)`); }
+    const cp = Number(g.creator_percent || 0) * 100;
+    if (cp > 10) hard.push(`Deployer still holds ${cp.toFixed(1)}% of supply`);
+    else if (cp > 3) W(5, `Deployer still holds ${cp.toFixed(1)}% of supply`);
+    else if (g.creator_address) G(3, `Deployer holds only ${cp.toFixed(1)}% of supply`);
+    dep = {wallet:g.creator_address || "", count:null, best:0, holdPct:cp, chain:t.chain};
+    base = {creatorPct:cp, top10, lpPct:lpLocked};
+  } else {
+    hard.push("No contract-safety source for this chain yet");
+  }
+  // Intelligence v2 separates token score from evidence confidence.
+  // Missing provider data is reported as unavailable, never as a clean result.
+  const score = Math.max(0, Math.min(97, Math.round(35 + pts)));
+  const safetySource = t.chain === "solana" ? "RugCheck" : (GOPLUS_CHAIN[t.chain] ? "GoPlus" : "Unavailable");
+  const securityChecked = safetySource !== "Unavailable";
+  const deployerChecked = !!(dep && dep.wallet);
+  const marketChecked = !!(h1 && h1.b + h1.s >= 40 && Number.isFinite(t.liq));
+  const confidence = Math.min(100, 40 + (marketChecked ? 15 : 0) + (securityChecked ? 30 : 0) + (deployerChecked ? 15 : 0));
+  const coverage = [
+    {name:"Market activity", status:marketChecked ? "checked" : "partial"},
+    {name:safetySource, status:securityChecked ? "checked" : "unavailable"},
+    {name:"Deployer history", status:deployerChecked ? "checked" : "unavailable"}
+  ];
+  const verdict = hard.length ? "REJECT" : score >= 80 && confidence >= 80 ? "STRONG CANDIDATE" : score >= PICK_MIN_SCORE ? "WATCH CLOSELY" : "WEAK SETUP";
+  const res = {score, confidence, verdict, coverage, good, warn, bad, hard, dep, base, earlyRetention};
+  deepCache.set(t.key, {at:Date.now(), res});
+  return res;
+}
+
+/* ---------- Step 3: pick ---------- */
+async function degenCycle(){
+  expireUnclaimedPicks();
+  if (degenBusy || !degenOn) return;
+  degenBusy = true; $("dgProg").hidden = false;
+  try {
+    const picked = new Set(picks.map(p => p.key));
+    const candidates = rows.map(t => ({t, momentum:moverScore(t), early:earlyLaunchScore(t)}))
+      .filter(x => !picked.has(x.t.key) && (x.momentum > 0 || x.early > 0))
+      .sort((a,b) => Math.max(b.momentum,b.early) - Math.max(a.momentum,a.early)).slice(0, 10);
+    const earlyCount = candidates.filter(x => x.early > 0).length;
+    $("dgSub").textContent = candidates.length
+      ? `Deep-checking ${candidates.length} candidates · ${earlyCount} early launches, ${candidates.length-earlyCount} momentum…`
+      : "No early launch or momentum candidate meets the current minimum activity checks. Still watching.";
+    let best = null, checked = 0, rejected = 0;
+    for (const candidate of candidates) {
+      const t = candidate.t;
+      try {
+        const r = await deepCheck(t); checked++;
+        if (r.hard.length) { rejected++; continue; }
+        if (candidate.early > 0) r.good.unshift(`Early launch route: ${Math.max(0,((Date.now()-t.created)/3600000)).toFixed(1)}h since launch announcement; assessed independently of top-mover ranking`);
+        const rankScore = r.score + (candidate.early > 0 ? 3 : 0);
+        if (r.score >= PICK_MIN_SCORE && (!best || rankScore > best.rankScore)) best = {t, r, rankScore};
+      } catch(e) { /* source failed for this one; skip */ }
+      await new Promise(res => setTimeout(res, 350));
+    }
+    const lastPickAge = picks.length ? Date.now() - Math.max(...picks.map(p => p.pickedAt)) : Infinity;
+    if (best && lastPickAge > 5 * 60000) addPick(best.t, best.r);
+    else $("dgSub").textContent = `Last check ${nowT()}: ${checked} checked, ${rejected} failed safety${best ? ", waiting 5 min between picks" : ", none strong enough to pick"}. Watching ${picks.filter(p => p.status !== "off").length} token${picks.length === 1 ? "" : "s"}.`;
+  } finally { degenBusy = false; $("dgProg").hidden = true; renderDegen(); }
+}
+function addPick(t, r){
+  const why = [...r.good.map(m => ["g", m]), ...r.warn.map(m => ["w", m]), ...r.bad.map(m => ["b", m])];
+  const p = {key:t.key, chain:t.chain, address:t.address, symbol:t.symbol, name:t.name, img:t.img, pairAddress:t.pairAddress, url:t.url,
+    pickedAt:Date.now(), pickPrice:Number(t.price) || 0, pickMcap:Number(t.mcap) || 0, pickLiq:t.liq, peak:Number(t.price) || 0,
+    last:{price:Number(t.price) || 0, liq:t.liq, mcap:t.mcap, m5:t.tx.m5, chg5:t.chg.m5, at:Date.now()},
+    score:r.score, confidence:r.confidence || 0, verdict:r.verdict || "UNRATED", coverage:r.coverage || [], why, dep:r.dep, base:r.base, copied:false, status:"mon", alerts:[], lastAlert:{}};
+  picks.unshift(p); picks = picks.slice(0, 8);
+  perfHistory.unshift({key:t.key,chain:t.chain,address:t.address,symbol:t.symbol,pickedAt:p.pickedAt,pickPrice:p.pickPrice,pickMcap:p.pickMcap,samples:{}}); perfHistory=perfHistory.slice(0,100); savePerf(); renderPerformance();
+  const top = r.good.slice(0, 3).join(" · ");
+  notify(`Scanner pick: ${t.symbol} (${r.score}/100)`, `${chainName(t.chain)} · ${fmt(t.mcap)} MC. ${top}. Not financial advice.`, "pick", t.key);
+}
+
+/* ---------- Step 4: monitor + sell alerts ---------- */
+function pickAlert(p, type, title, reason, kind = "sell", cooldownMin = 15){
+  const last = p.lastAlert[type] || 0;
+  if (Date.now() - last < cooldownMin * 60000) return;
+  p.lastAlert[type] = Date.now();
+  p.alerts.unshift({t:Date.now(), title, reason, kind}); p.alerts = p.alerts.slice(0, 12);
+  if (kind === "sell") p.status = "sell";
+  if (kind === "sell" && !p.copied) { saveDegen(); renderDegen(); return; } // only push sell alerts for tokens the user copied
+  notify(`${title}: $${p.symbol}`, reason + " Not financial advice.", kind, p.key);
+}
+async function monitorTick(){
+  expireUnclaimedPicks();
+  const live = picks.filter(p => p.status !== "off");
+  if (!degenOn) return;
+  checkTick++;
+  await updatePerformance();
+  if (!live.length) { saveDegen(); renderDegen(); return; }
+  const byChain = {};
+  for (const p of live) (byChain[p.chain] ||= []).push(p);
+  for (const chain in byChain) {
+    const list = byChain[chain];
+    let data;
+    try { data = await getJSON(`${API}/latest/dex/tokens/${list.map(p => p.address).join(",")}`); } catch(e) { continue; }
+    for (const p of list) {
+      const pair = (data.pairs || []).filter(x => x.chainId === p.chain && (x.baseToken?.address || "").toLowerCase() === p.address.toLowerCase()).sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0];
+      if (!pair) continue;
+      const price = Number(pair.priceUsd) || 0, liq = pair.liquidity?.usd || 0, m5 = pair.txns?.m5 || {}, chg5 = pair.priceChange?.m5;
+      p.last = {price, liq, mcap:pair.marketCap || pair.fdv || 0, m5:{b:m5.buys || 0, s:m5.sells || 0}, chg5, at:Date.now()};
+      p.peak = Math.max(p.peak || 0, price);
+      const fromPick = p.pickPrice ? (price / p.pickPrice - 1) * 100 : 0;
+      const fromPeak = p.peak ? (price / p.peak - 1) * 100 : 0;
+      const liqDrop = p.pickLiq ? (1 - liq / p.pickLiq) * 100 : 0;
+      if (liqDrop >= 30) pickAlert(p, "liq", "SELL ALERT", `Liquidity dropped ${liqDrop.toFixed(0)}% since the pick (${fmt(p.pickLiq)} to ${fmt(liq)}). This can mean the dev is pulling liquidity.`, "sell", 10);
+      if (fromPeak <= -35) pickAlert(p, "peak", "SELL ALERT", `Price is down ${Math.abs(fromPeak).toFixed(0)}% from its top since the pick. Momentum has turned.`, "sell", 20);
+      if (fromPick <= -30) pickAlert(p, "pick", "SELL ALERT", `Price is ${Math.abs(fromPick).toFixed(0)}% below the pick price. The setup failed.`, "sell", 30);
+      const t5 = (m5.buys || 0) + (m5.sells || 0);
+      if (t5 >= 30 && (m5.sells || 0) >= 2 * (m5.buys || 0) && (chg5 ?? 0) < -10) pickAlert(p, "dump", "SELL ALERT", `Heavy dumping: ${m5.sells} sells vs ${m5.buys} buys in 5 minutes and price ${pct(chg5)}.`, "sell", 10);
+      const buyPressureFading = t5 >= 15 && (m5.sells || 0) >= Math.max(1, (m5.buys || 0) * 1.3) && (chg5 ?? 0) <= -4;
+      const slippingFromPeak = fromPeak <= -15 && t5 >= 12 && (m5.sells || 0) > (m5.buys || 0);
+      if (buyPressureFading || slippingFromPeak) {
+        const momentumReason = buyPressureFading
+          ? `Buying pressure is weakening: ${m5.sells} sells vs ${m5.buys} buys in 5 minutes, while price is ${pct(chg5)}. Watch for further weakness.`
+          : `Price is ${Math.abs(fromPeak).toFixed(0)}% below its monitored peak and sells are outnumbering buys (${m5.sells} vs ${m5.buys}) in 5 minutes. Watch momentum closely.`;
+        pickAlert(p, "momentum", "MOMENTUM WARNING", momentumReason, "warn", 15);
+      }
+      if (fromPick >= 100) pickAlert(p, "x2", "Take-profit check", `Up ${fromPick.toFixed(0)}% since the pick. Many degens take their initial out here.`, "good", 120);
+    }
+  }
+  // every ~5 minutes, re-check the deployer and holders for copied Solana tokens
+  if (checkTick % 5 === 0) {
+    for (const p of live.filter(x => x.copied && x.chain === "solana")) {
+      try {
+        const d = await rugcheck(p.address);
+        if (d.rugged) pickAlert(p, "rug", "SELL ALERT", "RugCheck now marks this token as rugged.", "sell", 60);
+        const bal = Number(d.creatorBalance || 0);
+        if (p.base?.creatorBal > 0 && bal < p.base.creatorBal * .5) pickAlert(p, "dev", "SELL ALERT", `The deployer wallet sold ${Math.round((1 - bal / p.base.creatorBal) * 100)}% of its tokens since the pick.`, "sell", 60);
+        const top10 = solTop10(d);
+        if (p.base?.top10 != null && top10 - p.base.top10 > 12) pickAlert(p, "whale", "Warning", `Top 10 wallets now hold ${top10.toFixed(0)}% (was ${p.base.top10.toFixed(0)}%). Supply is getting concentrated.`, "info", 60);
+      } catch(e) {}
+    }
+  }
+  saveDegen(); renderDegen();
+}
+
+/* ---------- Copy CA gate ---------- */
+let gateKey = null;
+function openGate(key){
+  const p = picks.find(x => x.key === key); if (!p) return;
+  gateKey = key;
+  $("gateBody").innerHTML = `
+    <div class="mb"><h3 id="gateTitle">Quick check before you copy $${esc(p.symbol)}</h3>
+    <div class="big">Hope say you go dey so you can sell at the right time.</div>
+    <p>If you copy this CA, I'll keep monitoring the token and send you a notification to sell, with the reason, the moment I see a bad move.</p>
+    <label class="chk"><input type="checkbox" id="gateChk"> I understand this is not financial advice, meme coins can go to zero, and I'll only use money I can afford to lose.</label>
+    <div class="fgroup" style="margin-bottom:0"><label for="gateSym">Type the ticker <b>${esc(p.symbol)}</b> to confirm</label><div class="field"><input id="gateSym" autocomplete="off" spellcheck="false" placeholder="Type the ticker"></div></div>
+  </div><div class="df"><button class="btn" type="button" data-gate-close>Cancel</button><button class="btn primary" type="button" id="gateGo" disabled>Copy CA + monitor</button>`;
+  $("gate").classList.add("open"); $("gate").setAttribute("aria-hidden","false"); $("scrim").classList.add("open");
+  const check = () => { $("gateGo").disabled = !($("gateChk").checked && $("gateSym").value.trim().toUpperCase() === String(p.symbol).trim().toUpperCase()); };
+  $("gateChk").addEventListener("change", check); $("gateSym").addEventListener("input", check);
+  setTimeout(() => $("gateChk").focus(), 60);
+}
+function closeGate(){ $("gate").classList.remove("open"); $("gate").setAttribute("aria-hidden","true"); if (!document.querySelector(".drawer.open")) $("scrim").classList.remove("open"); gateKey = null; }
+async function confirmGate(){
+  const p = picks.find(x => x.key === gateKey); if (!p) return closeGate();
+  const ok = await copyText(p.address);
+  p.copied = true; p.copiedAt = Date.now(); p.copyPrice = p.last?.price || p.pickPrice; if (p.status === "off") p.status = "mon";
+  if (!watchlist.has(p.key)) { watchlist.add(p.key); try { localStorage.setItem(WATCH_KEY, JSON.stringify([...watchlist])); } catch(e) {} }
+  p.alerts.unshift({t:Date.now(), title:"Monitoring", reason:"CA copied. I'm watching liquidity, dumps, the dev wallet and holders for you.", kind:"info"});
+  closeGate(); saveDegen(); renderDegen();
+  toast(ok ? "CA copied. I'm monitoring this token for you." : "Copy blocked. Long-press the address to copy it.");
+}
+
+/* ---------- Render ---------- */
+function scoreRing(s){
+  const c = s >= 75 ? "var(--up)" : s >= 62 ? "var(--accent-hi)" : "var(--warn)";
+  return `<div class="score" style="background:conic-gradient(${c} ${s * 3.6}deg,var(--surface-3) 0);"><span style="position:absolute;inset:4px;border-radius:50%;background:var(--surface-2)"></span><span style="position:relative;color:${c}">${s}</span><small>pick score</small></div>`;
+}
+function depBlock(d){
+  if (!d) return "";
+  let line;
+  if (d.count === null) line = `Holds <b class="num">${d.holdPct.toFixed(1)}%</b> of supply. Launch history isn't available on ${esc(chainName(d.chain))} yet.`;
+  else if (!d.count) line = `<b>No previous launches found in available records.</b> This is not proof of a first-ever launch. Holds <span class="num">${d.holdPct.toFixed(1)}%</span>.`;
+  else line = `At least <b class="num">${d.count}</b> other launch${d.count > 1 ? "es" : ""} recorded. Holds <span class="num">${d.holdPct.toFixed(1)}%</span>.${d.best > 0 ? ` Best RugCheck token is at <b class="num">${fmt(d.best)}</b> market cap now.` : ""}`;
+  const heliusLine = d.chain === "solana" ? (d.heliusStatus === "checked" || d.heliusStatus === "partial" ? `<div class="dim" style="font-size:11px;margin-top:5px">Helius Pump.fun scan: ${d.heliusCount} matching launches · ${d.heliusScanned} transactions scanned${d.heliusMoreHistory ? " · more history may remain" : ""}. Pump.fun coverage only; other launchpads may not be included.</div>` : `<div class="dim" style="font-size:11px;margin-top:5px">Helius Pump.fun history unavailable${d.heliusError ? " — " + esc(d.heliusError) : ""}; RugCheck records are shown where available.</div>`) : "";
+  const link = d.wallet ? (d.chain === "solana" ? `https://solscan.io/account/${encodeURIComponent(d.wallet)}` : (checkLinks(d.chain, d.wallet)[0]?.[1] || "").replace("/token/", "/address/")) : "";
+  return `<div class="dep"><div class="h"><span>Deployer wallet${d.launchpad ? " · " + esc(d.launchpad) : ""}</span>${d.wallet ? `<a href="${safe(link)}" target="_blank" rel="noopener"><code>${esc(shortAddr(d.wallet))}</code> ↗</a>` : ""}</div>${line}${heliusLine}</div>`;
+}
+function pickCard(p){
+  const L = p.last || {}, sincePick = p.pickPrice ? (L.price / p.pickPrice - 1) * 100 : null;
+  const status = p.status === "sell" ? `<span class="st sell">Sell alert</span>` : p.status === "off" ? `<span class="st off">Stopped</span>` : `<span class="st mon"><span class="dot on" style="width:6px;height:6px"></span>${p.copied ? "Monitoring for you" : "Watching"}</span>`;
+  const t = {symbol:p.symbol, name:p.name, address:p.address, chain:p.chain, img:p.img, socials:{}, launchpad:"", quote:""};
+  return `<article class="pick ${p.status === "sell" ? "alert" : ""}">
+    <div class="pick-top">${tokenCell(t)}${scoreRing(p.score)}</div>
+    <div class="pick-status">${status}<span class="dim">Picked ${ago(p.pickedAt)} ago at <span class="num">${fmtPrice(p.pickPrice)}</span></span></div>
+    <div class="pick-status"><span class="st ${p.verdict === "STRONG CANDIDATE" ? "mon" : p.verdict === "REJECT" ? "sell" : "off"}">${esc(p.verdict || "LEGACY PICK")}</span><span class="dim">Evidence coverage: <b class="num">${Number(p.confidence || 0)}%</b></span></div>
+    ${p.coverage && p.coverage.length ? `<div class="dim" style="font-size:11px;margin:4px 0 8px">Checks: ${p.coverage.map(x => esc(x.name) + " — " + (x.status === "checked" ? "checked" : "not available")).join(" · ")}</div>` : ""}
+    <div class="pnum">
+      <div><span>Now</span><b>${fmtPrice(L.price)}</b></div>
+      <div><span>Since pick</span><b class="${dirCls(sincePick)}">${pct(sincePick)}</b></div>
+      <div><span>Liquidity</span><b>${fmt(L.liq)}</b></div>
+      <div><span>Mkt cap</span><b>${L.mcap ? fmt(L.mcap) : "–"}</b></div>
+    </div>
+    ${p.base?.earlyRetention ? `<div class="dim" style="font-size:11px;margin:5px 0 8px"><b>Early Buyer Retention:</b> ${p.base.earlyRetention.status === "checked" ? `${p.base.earlyRetention.retained}/${p.base.earlyRetention.checked} sampled early buyers still holding` : "Insufficient on-chain data"} <span class="dim">· sampled history, not insider proof</span></div>` : ""}
+    ${depBlock(p.dep)}
+    <ul class="why">${p.why.slice(0, 9).map(([c, m]) => `<li class="${c}">${esc(m)}</li>`).join("")}</ul>
+    <div class="pick-actions">
+      <button class="btn primary sm" type="button" data-gate="${esc(p.key)}">${p.copied ? "Copy CA again" : "Copy CA"}</button>
+      <button class="btn sm" type="button" data-pick-open="${esc(p.key)}">Chart + analysis</button>
+      <button class="btn sm" type="button" data-pick-stop="${esc(p.key)}">${p.status === "off" ? "Resume" : "Stop"}</button>
+    </div>
+    ${p.alerts.length ? `<div class="pick-alerts">${p.alerts.slice(0, 4).map(a => `<div class="pa ${a.kind}"><time>${new Date(a.t).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"})}</time><span><b>${esc(a.title)}:</b> ${esc(a.reason)}</span></div>`).join("")}</div>` : ""}
+  </article>`;
+}
+function renderDegen(){
+  $("degen").classList.toggle("show", document.body.classList.contains("view-degen") || degenOn || picks.length > 0);
+  $("dgState").textContent = degenOn ? "ON" : "OFF"; $("dgState").className = "st " + (degenOn ? "mon" : "off");
+  $("dgOff").textContent = degenOn ? "Turn off" : "Turn on";
+  document.querySelectorAll(".degenLabel").forEach(el => el.textContent = degenOn ? (el.closest("#degenBtnM") ? "Degen on" : "Degen on") : (el.closest("#degenBtnM") ? "Degen" : "Degen mode"));
+  for (const id of ["degenBtn","degenBtnM"]) $(id).classList.toggle("degen-on", degenOn);
+  $("picks").innerHTML = picks.length ? picks.map(pickCard).join("") : `<div class="dg-empty"><span class="spin" style="border-color:var(--line-2);border-top-color:var(--accent)"></span>No pick yet. I only pick a token when it passes every safety check, so this can take a few scans.</div>`;
+  $("feedCount").textContent = feed.length;
+  $("feed").innerHTML = feed.map(f => `<div class="pa ${f.kind === "pick" ? "info" : f.kind}"><time>${new Date(f.t).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"})}</time><span><b>${esc(f.title)}</b> ${esc(f.body)}</span></div>`).join("") || `<span class="dim" style="font-size:12px">No alerts yet.</span>`;
+  renderPerformance();
+}
+
+/* ---------- On / off ---------- */
+async function startDegen(){
+  await askPermission();
+  degenOn = true;
+  if (!autoOn) setAuto(true);
+  clearInterval(monitorTimer); monitorTimer = setInterval(monitorTick, DEGEN_MS);
+  closeDrawers(); saveDegen(); renderDegen();
+  $("degen").scrollIntoView({behavior:"smooth", block:"start"});
+  toast("Degen mode on. I'll notify you when I find a pick.");
+  if (rows.length) degenCycle();
+}
+function stopDegen(){ degenOn = false; clearInterval(monitorTimer); saveDegen(); renderDegen(); toast("Degen mode off"); }
+function setAppView(view){
+  const isDegen = view === "degen";
+  document.body.classList.toggle("view-degen", isDegen);
+  document.body.classList.toggle("view-home", !isDegen);
+  for (const id of ["homeBtn","homeBtnM"]) $(id).setAttribute("aria-pressed", String(!isDegen));
+  for (const id of ["degenBtn","degenBtnM"]) $(id).setAttribute("aria-pressed", String(isDegen));
+  renderDegen();
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+function degenBoot(){
+  document.body.classList.add("view-home");
+  $("homeBtn").addEventListener("click", () => setAppView("home"));
+  $("homeBtnM").addEventListener("click", () => setAppView("home"));
+  const wasOn = loadDegen();
+  // AUTO_MS for degen: refresh the scan every 60s while on
+  renderDegen();
+  if (wasOn) { degenOn = true; if (!autoOn) setAuto(true); monitorTimer = setInterval(monitorTick, DEGEN_MS); renderDegen(); }
+  for (const id of ["degenBtn","degenBtnM"]) $(id).addEventListener("click", () => { setAppView("degen"); if (!degenOn && !picks.length) openDrawer("degenIntro"); });
+  $("dgStart").addEventListener("click", startDegen);
+  $("dgOff").addEventListener("click", () => degenOn ? stopDegen() : openDrawer("degenIntro"));
+  $("dgTest").addEventListener("click", async () => { await askPermission(); notify("Test alert", "Notifications are working. You'll hear this sound for picks and sell alerts.", "info", "test"); });
+  document.addEventListener("click", e => {
+    const g = e.target.closest("[data-gate]"); if (g) return openGate(g.dataset.gate);
+    if (e.target.closest("[data-gate-close]")) return closeGate();
+    if (e.target.closest("#gateGo")) return confirmGate();
+    const o = e.target.closest("[data-pick-open]");
+    if (o) { const k = o.dataset.pickOpen; if (rows.find(r => r.key === k)) openToken(k); else { const p = picks.find(x => x.key === k); if (p?.url) window.open(p.url, "_blank", "noopener"); } return; }
+    const s = e.target.closest("[data-pick-stop]");
+    if (s) { removeDegenPick(s.dataset.pickStop); }
+  });
+  $("scrim").addEventListener("click", closeGate);
+  document.addEventListener("keydown", e => { if (e.key === "Escape") closeGate(); });
+}
+
+/* ---------- Deep link from Telegram: ?token=chain:address ---------- */
+let deepToken = new URLSearchParams(location.search).get("token");
+async function openDeepToken(){
+  if (!deepToken) return;
+  const [chain, ...rest] = deepToken.split(":"); const addr = rest.join(":");
+  deepToken = null;
+  if (!chain || !addr) return;
+  const key = chain + ":" + addr.toLowerCase();
+  if (!rows.find(r => r.key === key)) {
+    try {
+      const d = await getJSON(`${API}/tokens/v1/${encodeURIComponent(chain)}/${encodeURIComponent(addr)}`);
+      const pair = (Array.isArray(d) ? d : d.pairs || []).sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0];
+      if (!pair) { toast("Couldn't find market data for that token yet"); return; }
+      rows.push(toRow({pair, links:[]}));
+    } catch(e) { toast("Couldn't load that token: " + e.message); return; }
+  }
+  openToken(key);
+}
+
+/* ---------- Mandatory X follow gate + Boot ---------- */
+const FOLLOW_KEY = "scangem_x_follow_confirmed_v1";
+function bootApp(){
+  loadState();
+  syncControls();
+  $("mTools").style.display = isMobile() ? "flex" : "none";
+  render();
+  degenBoot();
+  scan();
+}
+function unlockAfterFollow(){
+  try { localStorage.setItem(FOLLOW_KEY, "1"); } catch(e) {}
+  try { sessionStorage.setItem(FOLLOW_KEY, "1"); } catch(e) {}
+  const gate = $("followGate");
+  if (gate) {
+    gate.hidden = true;
+    gate.style.display = "none";
+  }
+  document.body.classList.remove("follow-locked");
+  bootApp();
+}
+function initFollowGate(){
+  let confirmed = false;
+  try { confirmed = localStorage.getItem(FOLLOW_KEY) === "1"; } catch(e) {}
+  try { confirmed = confirmed || sessionStorage.getItem(FOLLOW_KEY) === "1"; } catch(e) {}
+  if (confirmed) {
+    $("followGate").hidden = true;
+    document.body.classList.remove("follow-locked");
+    bootApp();
+    return;
+  }
+}
+initFollowGate();
+</script>
+</body>
+</html>
++esc(x.symbol)+'</b><small>'+esc(x.chain)+' · '+new Date(x.pickedAt).toLocaleString()+'</small></span><span class="perf-result '+(change==null?"":change>=0?"up":"down")+'">'+(change==null?"Pending":pct(change))+'<small>'+done+'/4 checkpoints</small></span></div>';}).join("");
+ el.innerHTML='<div class="perf-head"><b>Degen performance</b><span class="dim">'+perfHistory.length+' recommendations tracked</span></div><div class="perf-stats"><span><small>24h outcomes</small><b>'+(measured.length?wins+"/"+measured.length+" positive":"Pending")+'</b></span><span><small>Average 24h return</small><b class="'+(avg==null?"":avg>=0?"up":"down")+'">'+(avg==null?"–":pct(avg))+'</b></span></div><div class="perf-list">'+(rows||'<span class="dim">New recommendations will be tracked here.</span>')+'</div><small class="dim">Checkpoints are sampled while SCANGEM is open and Degen Mode is ON. Results are local to this browser. Past picks are not backfilled.</small>';
+}
+async function updatePerformance(){
+ const due=perfHistory.filter(x=>!x.samples||!x.samples["24h"]);if(!due.length)return;const groups={};for(const x of due)(groups[x.chain]||=[]).push(x);let changed=false;
+ for(const chain of Object.keys(groups)){for(let i=0;i<groups[chain].length;i+=25){const batch=groups[chain].slice(i,i+25);let data;try{data=await getJSON(API+"/latest/dex/tokens/"+batch.map(x=>x.address).join(","));}catch(e){continue;}
+ for(const x of batch){const pair=(data.pairs||[]).filter(p=>p.chainId===x.chain&&(p.baseToken?.address||"").toLowerCase()===x.address.toLowerCase()).sort((a,b)=>(b.liquidity?.usd||0)-(a.liquidity?.usd||0))[0];if(!pair)continue;
+ const elapsed=Date.now()-x.pickedAt,liveMcap=Number(pair.marketCap||pair.fdv||0),base=Number(x.pickMcap)>0?Number(x.pickMcap):Number(x.pickPrice||0),current=Number(x.pickMcap)>0&&liveMcap>0?liveMcap:Number(pair.priceUsd||0);if(!(base>0&&current>0))continue;x.samples||={};
+ for(const item of [["1h",3600000],["6h",21600000],["12h",43200000],["24h",86400000]]){if(elapsed>=item[1]&&!x.samples[item[0]])x.samples[item[0]]={at:Date.now(),changePct:(current/base-1)*100};}changed=true;
+ }} }if(changed){savePerf();renderPerformance();}
+}
 const DEGEN_MS = 60000;            // scan + monitor cadence while degen mode is on
 const PICK_MIN_SCORE = 65;
 const GOPLUS_CHAIN = {ethereum:"1",bsc:"56",base:"8453",arbitrum:"42161",polygon:"137",optimism:"10",avalanche:"43114"};
