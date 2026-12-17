@@ -1916,7 +1916,38 @@ function renderPerformance(){
  const el=$("dgPerformance"); if(!el)return;
  const measured=perfHistory.filter(x=>x.samples&&x.samples["24h"]).map(x=>Number(x.samples["24h"].changePct)).filter(Number.isFinite);
  const wins=measured.filter(x=>x>0).length, avg=measured.length?measured.reduce((a,b)=>a+b,0)/measured.length:null;
- const rows=perfHistory.slice(0,8).map(x=>{const last=["24h","12h","6h","1h"].map(k=>x.samples&&x.samples[k]).find(Boolean);const change=last?Number(last.changePct):null;const done=["1h","6h","12h","24h"].filter(k=>x.samples&&x.samples[k]).length;return '<div class="perf-row"><span><b>
+ const rows=perfHistory.slice(0,8).map(x=>{
+  const last=["24h","12h","6h","1h"].map(k=>x.samples&&x.samples[k]).find(Boolean);
+  const change=last?Number(last.changePct):null;
+  const done=["1h","6h","12h","24h"].filter(k=>x.samples&&x.samples[k]).length;
+  return "<div class=\"perf-row\"><span><b>$"+esc(x.symbol)+"</b><small>"+esc(x.chain)+" · "+new Date(x.pickedAt).toLocaleString()+"</small></span><span class=\"perf-result "+(change==null?"":change>=0?"up":"down")+"\">"+(change==null?"Pending":pct(change))+"<small>"+done+"/4 checkpoints</small></span></div>";
+ }).join("");
+ el.innerHTML="<div class=\"perf-head\"><b>Degen performance</b><span class=\"dim\">"+perfHistory.length+" recommendations tracked</span></div><div class=\"perf-stats\"><span><small>24h outcomes</small><b>"+(measured.length?wins+"/"+measured.length+" positive":"Pending")+"</b></span><span><small>Average 24h return</small><b class=\""+(avg==null?"":avg>=0?"up":"down")+"\">"+(avg==null?"–":pct(avg))+"</b></span></div><div class=\"perf-list\">"+(rows||"<span class=\"dim\">New recommendations will be tracked here.</span>")+"</div><small class=\"dim\">Checkpoints are sampled while SCANGEM is open and Degen Mode is ON. Results are local to this browser. Past picks are not backfilled.</small>";
+}
+async function updatePerformance(){
+ const due=perfHistory.filter(x=>!x.samples||!x.samples["24h"]); if(!due.length)return;
+ const groups={}; for(const x of due)(groups[x.chain]||=[]).push(x); let changed=false;
+ for(const chain of Object.keys(groups)){
+  for(let i=0;i<groups[chain].length;i+=25){
+   const batch=groups[chain].slice(i,i+25); let data;
+   try{data=await getJSON(API+"/latest/dex/tokens/"+batch.map(x=>x.address).join(","));}catch(e){continue;}
+   for(const x of batch){
+    const pair=(data.pairs||[]).filter(p=>p.chainId===x.chain&&(p.baseToken?.address||"").toLowerCase()===x.address.toLowerCase()).sort((a,b)=>(b.liquidity?.usd||0)-(a.liquidity?.usd||0))[0];
+    if(!pair)continue;
+    const elapsed=Date.now()-x.pickedAt, liveMcap=Number(pair.marketCap||pair.fdv||0);
+    const base=Number(x.pickMcap)>0?Number(x.pickMcap):Number(x.pickPrice||0);
+    const current=Number(x.pickMcap)>0&&liveMcap>0?liveMcap:Number(pair.priceUsd||0);
+    if(!(base>0&&current>0))continue;
+    x.samples||={};
+    for(const item of [["1h",3600000],["6h",21600000],["12h",43200000],["24h",86400000]]){
+     if(elapsed>=item[1]&&!x.samples[item[0]])x.samples[item[0]]={at:Date.now(),changePct:(current/base-1)*100};
+    }
+    changed=true;
+   }
+  }
+ }
+ if(changed){savePerf();renderPerformance();}
+}
 const DEGEN_MS = 60000;            // scan + monitor cadence while degen mode is on
 const PICK_MIN_SCORE = 65;
 const GOPLUS_CHAIN = {ethereum:"1",bsc:"56",base:"8453",arbitrum:"42161",polygon:"137",optimism:"10",avalanche:"43114"};
