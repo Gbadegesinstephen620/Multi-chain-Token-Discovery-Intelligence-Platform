@@ -506,7 +506,9 @@ thead th{background:rgba(16,18,25,.94);-webkit-backdrop-filter:blur(12px);backdr
   .panel,.card,.pick{box-shadow:0 8px 22px rgba(0,0,0,.16),inset 0 1px 0 rgba(255,255,255,.04)}
 }
 
-.dg-performance{margin:12px 0;padding:12px;border:1px solid var(--line-2);border-radius:12px;background:var(--panel)}.perf-head,.perf-row,.perf-stats{display:flex;justify-content:space-between;align-items:center;gap:12px}.perf-head{font-size:13px;margin-bottom:10px}.perf-stats{justify-content:flex-start;margin-bottom:10px}.perf-stats>span{display:flex;flex-direction:column;gap:3px;padding:8px 10px;border-radius:9px;background:var(--panel-2);min-width:0}.perf-stats small,.perf-row small{display:block;color:var(--muted);font-size:10px}.perf-list{display:grid;gap:7px;margin-bottom:9px}.perf-row{padding:7px 0;border-top:1px solid var(--line-2);font-size:12px}.perf-result{text-align:right;font-weight:700}.perf-result small{font-weight:400}.perf-result.up,.up{color:var(--up)}.perf-result.down,.down{color:var(--down)}.dg-performance>small{font-size:10px;line-height:1.5}</style>
+.dg-performance{margin:12px 0;padding:12px;border:1px solid var(--line-2);border-radius:12px;background:var(--panel)}.perf-head,.perf-row,.perf-stats{display:flex;justify-content:space-between;align-items:center;gap:12px}.perf-head{font-size:13px;margin-bottom:10px}.perf-stats{justify-content:flex-start;margin-bottom:10px}.perf-stats>span{display:flex;flex-direction:column;gap:3px;padding:8px 10px;border-radius:9px;background:var(--panel-2);min-width:0}.perf-stats small,.perf-row small{display:block;color:var(--muted);font-size:10px}.perf-list{display:grid;gap:7px;margin-bottom:9px}.perf-row{padding:7px 0;border-top:1px solid var(--line-2);font-size:12px}.perf-result{text-align:right;font-weight:700}.perf-result small{font-weight:400}.perf-result.up,.up{color:var(--up)}.perf-result.down,.down{color:var(--down)}.dg-performance>small{font-size:10px;line-height:1.5}
+@media(max-width:860px){.dg-performance{width:100%;min-width:0;box-sizing:border-box}.perf-head{align-items:flex-start;flex-wrap:wrap}.perf-head>span{max-width:100%;overflow-wrap:anywhere}.perf-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.perf-stats>span{min-width:0}.perf-row{align-items:flex-start;min-width:0}.perf-row>span:first-child{min-width:0;overflow-wrap:anywhere}.perf-result{flex:0 0 auto;white-space:nowrap}.dg-head>#dgSub{flex:1 1 100%;min-width:0;overflow-wrap:anywhere}.dg-head>.spacer{display:none}}
+@media(max-width:420px){.dg-performance{padding:10px}.perf-head{font-size:12px}.perf-stats>span{padding:7px}.perf-row{gap:8px;font-size:11px}.perf-row small{overflow-wrap:anywhere}}</style>
 </head>
 <body class="follow-locked">
 
@@ -2255,7 +2257,8 @@ async function degenCycle(){
     $("dgSub").textContent = candidates.length
       ? `Deep-checking ${candidates.length} candidates · ${earlyCount} early launches, ${candidates.length-earlyCount} momentum…`
       : "No early launch or momentum candidate meets the current minimum activity checks. Still watching.";
-    let best = null, checked = 0, rejected = 0;
+    let best = null, checked = 0, rejected = 0, failedChecks = 0;
+    let lastCheckError = "";
     for (const candidate of candidates) {
       const t = candidate.t;
       try {
@@ -2264,12 +2267,14 @@ async function degenCycle(){
         if (candidate.early > 0) r.good.unshift(`Early launch route: ${Math.max(0,((Date.now()-t.created)/3600000)).toFixed(1)}h since launch announcement; assessed independently of top-mover ranking`);
         const rankScore = r.score + (candidate.early > 0 ? 3 : 0);
         if (r.score >= PICK_MIN_SCORE && (!best || rankScore > best.rankScore)) best = {t, r, rankScore};
-      } catch(e) { /* source failed for this one; skip */ }
+      } catch(e) { failedChecks++; lastCheckError = String(e?.message || e).slice(0,100); }
       await new Promise(res => setTimeout(res, 350));
     }
     const lastPickAge = picks.length ? Date.now() - Math.max(...picks.map(p => p.pickedAt)) : Infinity;
     if (best && lastPickAge > 5 * 60000) addPick(best.t, best.r);
-    else $("dgSub").textContent = `Last check ${nowT()}: ${checked} checked, ${rejected} failed safety${best ? ", waiting 5 min between picks" : ", none strong enough to pick"}. Watching ${picks.filter(p => p.status !== "off").length} token${picks.length === 1 ? "" : "s"}.`;
+    else $("dgSub").textContent = candidates.length
+      ? `Last check ${nowT()}: ${candidates.length} candidates · ${checked} checked · ${rejected} safety rejects · ${failedChecks} check errors${lastCheckError ? " ("+lastCheckError+")" : ""}${best ? " · waiting 5 min between picks" : " · none scored "+PICK_MIN_SCORE+"+"}. Watching ${picks.filter(p => p.status !== "off").length} token${picks.length === 1 ? "" : "s"}.`
+      : `Last check ${nowT()}: 0 candidates met the activity filters. Still watching ${rows.length} market pairs.`;
   } finally { degenBusy = false; $("dgProg").hidden = true; renderDegen(); }
 }
 function addPick(t, r){
