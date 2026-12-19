@@ -193,7 +193,7 @@ export default {
             ? firstError
             : firstError && (firstError.detail || firstError.title || firstError.message);
           const safeMessage = typeof rawMessage === "string"
-            ? rawMessage.replace(/[\\r\\n\\t]+/g, " ").slice(0, 300)
+            ? rawMessage.replace(/[\r\n\t]+/g, " ").slice(0, 300)
             : null;
           const rateHeaders = {
             retryAfter: response.headers.get("retry-after"),
