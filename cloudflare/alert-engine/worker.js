@@ -173,12 +173,12 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname === "/coinstats-test") {
-      if (!env.coinstate_api) {
+      if (!env.Coinstate_api) {
         return json({ ok: false, provider: "CoinStats", error: "coinstate_api secret is not configured. Check the exact Cloudflare secret name." }, 503);
       }
       try {
         const response = await fetch("https://api.coinstats.app/v1/usage/credits", {
-          headers: { "accept": "application/json", "X-API-KEY": env.coinstate_api }
+          headers: { "accept": "application/json", "X-API-KEY": env.Coinstate_api }
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || data.errors) {
