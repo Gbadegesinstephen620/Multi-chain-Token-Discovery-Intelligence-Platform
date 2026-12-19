@@ -13,6 +13,7 @@ const STATE_KEY = "telegram:state";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8" };
 const launchHistoryCache = new Map();
 const launchHistoryRate = new Map();
+const zerionTestCache = { at: 0, data: null };
 const SITE_ORIGIN = "https://scangem.github.io";
 
 function validSolanaAddress(value) {
@@ -163,11 +164,53 @@ export default {
         service: "SCANGEM Alert Engine",
         phase: "secure-backend-foundation",
         heliusApiKeyConfigured: Boolean(env.HELIUS_API_KEY),
+        zerionApiKeyConfigured: Boolean(env.ZERION_API_KEY),
         kvConfigured: Boolean(env.SCANGEM_KV),
         telegramBotTokenConfigured: Boolean(env.TELEGRAM_BOT_TOKEN),
         telegramWebhookSecretConfigured: Boolean(env.TELEGRAM_WEBHOOK_SECRET),
         note: "The existing GitHub Actions Telegram polling bot remains unchanged."
       });
+    }
+
+    if (request.method === "GET" && url.pathname === "/zerion-test") {
+      if (!env.ZERION_API_KEY) {
+        return json({ ok: false, provider: "Zerion", error: "ZERION_API_KEY secret is not configured." }, 503);
+      }
+      const now = Date.now();
+      if (zerionTestCache.data && now - zerionTestCache.at < 15 * 60 * 1000) {
+        return json({ ...zerionTestCache.data, cached: true });
+      }
+      try {
+        const address = "0x42b9df65b219b3dd36ff330a4dd8f327a6ada990";
+        const authorization = "Basic " + btoa(env.ZERION_API_KEY + ":");
+        const response = await fetch("https://api.zerion.io/v1/wallets/" + address + "/portfolio", {
+          headers: { "accept": "application/json", "authorization": authorization }
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.errors) {
+          return json({
+            ok: false,
+            provider: "Zerion",
+            status: response.status,
+            error: response.status === 401 || response.status === 403
+              ? "Zerion rejected the API key or its permissions."
+              : "Zerion portfolio test request failed."
+          }, 502);
+        }
+        const result = {
+          ok: true,
+          provider: "Zerion",
+          endpoint: "wallet portfolio",
+          authentication: "ok",
+          responseReceived: Boolean(data.data),
+          note: "API key accepted. This was a read-only test using a public sample wallet."
+        };
+        zerionTestCache.at = now;
+        zerionTestCache.data = result;
+        return json({ ...result, cached: false });
+      } catch {
+        return json({ ok: false, provider: "Zerion", error: "Unable to reach Zerion API." }, 502);
+      }
     }
 
     if (request.method === "GET" && url.pathname === "/helius-test") {
