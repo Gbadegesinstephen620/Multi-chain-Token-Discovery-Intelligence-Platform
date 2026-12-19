@@ -172,6 +172,45 @@ export default {
       });
     }
 
+    if (request.method === "GET" && url.pathname === "/coinstats-test") {
+      if (!env.coinstate_api) {
+        return json({ ok: false, provider: "CoinStats", error: "coinstate_api secret is not configured. Check the exact Cloudflare secret name." }, 503);
+      }
+      try {
+        const response = await fetch("https://api.coinstats.app/v1/usage/credits", {
+          headers: { "accept": "application/json", "X-API-KEY": env.coinstate_api }
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.errors) {
+          const firstError = Array.isArray(data.errors) ? data.errors[0] : data.error;
+          const rawMessage = typeof firstError === "string"
+            ? firstError
+            : firstError && (firstError.detail || firstError.title || firstError.message);
+          return json({
+            ok: false,
+            provider: "CoinStats",
+            status: response.status,
+            error: response.status === 401 || response.status === 403
+              ? "CoinStats rejected the API key or its permissions."
+              : response.status === 429
+                ? "CoinStats rate-limited this request."
+                : "CoinStats usage check failed.",
+            providerMessage: typeof rawMessage === "string" ? rawMessage.replace(/[\\r\\n\\t]+/g, " ").slice(0, 300) : null,
+            retryAfter: response.headers.get("retry-after")
+          }, 502);
+        }
+        return json({
+          ok: true,
+          provider: "CoinStats",
+          authentication: "ok",
+          usage: data.data || data,
+          note: "Read-only credit check. CoinStats documents this endpoint as free and non-credit-consuming."
+        });
+      } catch {
+        return json({ ok: false, provider: "CoinStats", error: "Unable to reach CoinStats API." }, 502);
+      }
+    }
+
     if (request.method === "GET" && url.pathname === "/zerion-test") {
       if (!env.ZERION_API_KEY) {
         return json({ ok: false, provider: "Zerion", error: "ZERION_API_KEY secret is not configured." }, 503);
