@@ -188,13 +188,30 @@ export default {
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || data.errors) {
+          const firstError = Array.isArray(data.errors) ? data.errors[0] : data.error;
+          const rawMessage = typeof firstError === "string"
+            ? firstError
+            : firstError && (firstError.detail || firstError.title || firstError.message);
+          const safeMessage = typeof rawMessage === "string"
+            ? rawMessage.replace(/[\\r\\n\\t]+/g, " ").slice(0, 300)
+            : null;
+          const rateHeaders = {
+            retryAfter: response.headers.get("retry-after"),
+            rateLimit: response.headers.get("ratelimit-limit") || response.headers.get("x-ratelimit-limit"),
+            rateLimitRemaining: response.headers.get("ratelimit-remaining") || response.headers.get("x-ratelimit-remaining"),
+            rateLimitReset: response.headers.get("ratelimit-reset") || response.headers.get("x-ratelimit-reset")
+          };
           return json({
             ok: false,
             provider: "Zerion",
             status: response.status,
             error: response.status === 401 || response.status === 403
               ? "Zerion rejected the API key or its permissions."
-              : "Zerion portfolio test request failed."
+              : response.status === 429
+                ? "Zerion rate-limited this request."
+                : "Zerion portfolio test request failed.",
+            providerMessage: safeMessage,
+            rateLimit: Object.fromEntries(Object.entries(rateHeaders).filter(([, value]) => value !== null))
           }, 502);
         }
         const result = {
