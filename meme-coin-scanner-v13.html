@@ -2264,6 +2264,9 @@ function renderHistoricalPeak(data){
     <p><b>Highest observed pool price:</b> ${price>0?"$"+price.toPrecision(6):"Unavailable"}</p>
     <p><b>Peak candle time:</b> ${esc(peakDate)}</p>
     <p><b>Data provider:</b> ${esc(data.provider||"Unknown")} ${data.fallbackUsed?"(fallback source)":""}</p>
+    <p><b>Pool comparison:</b> ${Number(data.poolCountWithCandles||0)} of ${Number(data.poolCountChecked||0)} checked pools returned usable candles. Peak came from the highest observed candle across those pools.</p>
+    <p><b>Peak source pool:</b> ${esc(data.poolAddress||"Unavailable")} · liquidity at lookup: ${data.peakSourcePoolLiquidityUsdAtLookup?esc(fmt(data.peakSourcePoolLiquidityUsdAtLookup)):"Unavailable"}</p>
+    ${Array.isArray(data.poolCoverageDetails)&&data.poolCoverageDetails.length?'<p><b>Pool coverage details:</b></p><ul>'+data.poolCoverageDetails.map(p=>'<li>'+esc(String(p.poolAddress||"Unknown pool"))+' — '+Number(p.candleCount||0)+' candles; '+(p.historyCoveragePercent==null?"coverage unavailable":Number(p.historyCoveragePercent).toFixed(1)+"% of 7 days")+'; density '+(p.candleDensityPercent==null?"unavailable":Number(p.candleDensityPercent).toFixed(1)+"%")+'</li>').join("")+'</ul>':""}
     <p><b>Returned history:</b> ${esc(startDate)} → ${esc(endDate)} · ${spanHours>0?spanHours.toFixed(1)+" hours": "span unavailable"}</p>
     <p><b>Coverage:</b> ${esc(coverageLabel)} — ${esc(coverageText)}.</p>
     <p><b>Candle density:</b> ${Number.isFinite(density)?density.toFixed(1)+"%":"Unavailable"} · ${Number(data.candleCount||0)} candles returned; ${Number(data.expectedCandlesInObservedSpan||0)} expected across the observed span.</p>
