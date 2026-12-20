@@ -2238,7 +2238,7 @@ async function runHistoricalPeak(button){
   }catch(error){
     const retrySeconds=Number(error.retryAfterSeconds||0);
     resultEl.textContent=(retrySeconds>0
-      ? "GeckoTerminal is rate-limiting requests. Try again in about "+retrySeconds+" seconds. "
+      ? "The historical data provider is rate-limiting requests. Try again in about "+retrySeconds+" seconds. "
       : "Historical data unavailable: "+(error.message||"Request failed")+". ")
       +"No historical market-cap claim is made.";
     button.textContent="Retry historical data";
@@ -2248,15 +2248,28 @@ async function runHistoricalPeak(button){
 }
 function renderHistoricalPeak(data){
   if(!data || data.status!=="checked") return '<p class="note">No usable historical pool candles were found. Historical market cap remains unavailable.</p>';
-  const peakDate=data.historicalPeakPriceTime ? new Date(Number(data.historicalPeakPriceTime)).toLocaleString() : "Time unavailable";
+  const toDate=ts=>ts ? new Date(Number(ts)*1000).toLocaleString() : "Unavailable";
+  const peakDate=toDate(data.historicalPeakPriceTime);
+  const startDate=toDate(data.historyStart), endDate=toDate(data.historyEnd);
   const price=Number(data.historicalPeakPriceUsd||0);
   const fdv=Number(data.historicalFdvProxy||0);
+  const spanHours=Number(data.observedSpanHours||0);
+  const coverage=Number(data.historyCoveragePercent);
+  const density=Number(data.candleDensityPercent);
+  const coverageLabel=data.historyCoverageStatus==="broad"?"Broad":data.historyCoverageStatus==="partial"?"Partial":data.historyCoverageStatus==="limited"?"Limited":"Measured returned span";
+  const coverageText=Number.isFinite(coverage)
+    ? coverage.toFixed(1)+"% of requested "+Number(data.requestedHistoryDays||7)+"-day window"
+    : (spanHours>0?spanHours.toFixed(1)+" hours of returned history":"Returned time span unavailable");
   return `<div class="note" style="margin-top:8px">
     <p><b>Highest observed pool price:</b> ${price>0?"$"+price.toPrecision(6):"Unavailable"}</p>
-    <p><b>Candle time:</b> ${esc(peakDate)} · ${Number(data.candleCount||0)} candles · ${esc(data.candleInterval||data.timeframe||"")} candles</p>
+    <p><b>Peak candle time:</b> ${esc(peakDate)}</p>
+    <p><b>Data provider:</b> ${esc(data.provider||"Unknown")} ${data.fallbackUsed?"(fallback source)":""}</p>
+    <p><b>Returned history:</b> ${esc(startDate)} → ${esc(endDate)} · ${spanHours>0?spanHours.toFixed(1)+" hours": "span unavailable"}</p>
+    <p><b>Coverage:</b> ${esc(coverageLabel)} — ${esc(coverageText)}.</p>
+    <p><b>Candle density:</b> ${Number.isFinite(density)?density.toFixed(1)+"%":"Unavailable"} · ${Number(data.candleCount||0)} candles returned; ${Number(data.expectedCandlesInObservedSpan||0)} expected across the observed span.</p>
     <p><b>Historical market cap:</b> Unavailable — no historical circulating-supply record.</p>
-    <p><b>FDV proxy:</b> ${fdv>0?esc(fmt(fdv)):"Unavailable"} ${fdv>0?"(historical price × current total supply)":""}</p>
-    <p>Provider: GeckoTerminal. ${esc(data.note||"")}</p>
+    <p><b>FDV proxy:</b> ${fdv>0?esc(fmt(fdv)):"Unavailable"} ${fdv>0?"(historical price × current total supply; estimate only)":""}</p>
+    <p>${esc(data.note||"")}</p>
   </div>`;
 }
 
