@@ -139,6 +139,114 @@ async function pumpDeveloperActivity(address, apiKey) {
 }
 
 
+const developerProfileCache = new Map();
+async function pumpDeveloperProfile(address, apiKey) {
+  const response = await fetch(`https://mainnet.helius-rpc.com/v1/parsed-events/transaction-history?api-key=${encodeURIComponent(apiKey)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      address,
+      limit: 100,
+      sortOrder: "desc",
+      commitment: "confirmed",
+      status: "succeeded",
+      tokenAccounts: "balanceChanged"
+    })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.error) {
+    const err = new Error("Parsed developer history request failed");
+    err.upstreamStatus = response.status;
+    throw err;
+  }
+
+  const rows = Array.isArray(data.data) ? data.data : [];
+  const launches = [];
+  const tradeEvents = [];
+  const tokenMovements = [];
+  let walletRoleMatched = 0;
+
+  for (const row of rows) {
+    const parsed = row.parsed || {};
+    const instructions = Array.isArray(parsed.instructions)
+      ? parsed.instructions
+      : (Array.isArray(row.instructions) ? row.instructions : []);
+    const blockTime = Number(parsed.blockTime || row.blockTime || 0) || null;
+    const signature = row.signature || parsed.signature || null;
+    const summary = parsed.summary || {};
+    for (const ix of instructions) {
+      const program = String(ix.programName || "").toLowerCase();
+      if (!program.includes("pump")) continue;
+      const name = String(ix.instructionName || "").toLowerCase();
+      const args = ix.decoded?.args || {};
+      const accounts = Array.isArray(ix.decoded?.accounts) ? ix.decoded.accounts : [];
+      const role = accounts.find(a =>
+        a && a.pubkey === address &&
+        /(creator|user|authority|owner|payer|signer)/i.test(String(a.name || ""))
+      );
+      if (role) walletRoleMatched++;
+      const mintAccount = accounts.find(a =>
+        a && /^(mint|base_mint|token_mint)$/i.test(String(a.name || ""))
+      );
+      const mint = args.mint || args.base_mint || args.token_mint || mintAccount?.pubkey || null;
+      if ((name === "create" || name === "create_v2") && role && typeof mint === "string") {
+        launches.push({ mint, instruction: name, blockTime, signature, creatorRole: role.name });
+      }
+      if (/^(buy|buy_|sell|sell_)/.test(name)) {
+        const userRole = accounts.find(a =>
+          a && a.pubkey === address &&
+          /(user|buyer|seller|authority|owner)/i.test(String(a.name || ""))
+        );
+        tradeEvents.push({
+          side: name.startsWith("buy") ? "buy" : "sell",
+          instruction: name,
+          mint: typeof mint === "string" ? mint : null,
+          blockTime,
+          signature,
+          walletRole: userRole?.name || null,
+          walletRoleVerified: Boolean(userRole)
+        });
+      }
+    }
+
+    const transfers = Array.isArray(parsed.tokenTransfers)
+      ? parsed.tokenTransfers
+      : (Array.isArray(row.tokenTransfers) ? row.tokenTransfers : []);
+    for (const transfer of transfers) {
+      if (!transfer || transfer.fromUserAccount !== address && transfer.toUserAccount !== address) continue;
+      tokenMovements.push({
+        mint: transfer.mint || null,
+        amount: Number(transfer.tokenAmount || transfer.amount || 0) || null,
+        direction: transfer.toUserAccount === address ? "received" : "sent",
+        counterparty: transfer.toUserAccount === address
+          ? transfer.fromUserAccount || null
+          : transfer.toUserAccount || null,
+        blockTime,
+        signature
+      });
+    }
+  }
+
+  const uniqueLaunches = [...new Map(launches.map(item => [item.signature + ":" + item.mint, item])).values()];
+  const scanComplete = !data.paginationToken;
+  return {
+    status: scanComplete ? "checked" : "partial",
+    wallet: address,
+    historySampled: rows.length,
+    historyLimit: 100,
+    moreHistory: Boolean(data.paginationToken),
+    launches: uniqueLaunches,
+    launchCountInSample: uniqueLaunches.length,
+    pumpTradeInstructions: tradeEvents,
+    tradeInstructionCount: tradeEvents.length,
+    walletRoleMatchedInstructions: walletRoleMatched,
+    tokenMovements,
+    tokenMovementCount: tokenMovements.length,
+    note: "One page of recent parsed wallet history only. Launches count only when a decoded Pump.fun creator/user role matches this wallet. Buy/sell instructions and token transfers are evidence for review, not proof of developer sales or holding duration. No Degen score is changed."
+  };
+}
+
+
 const transactionEvidenceCache = new Map();
 async function heliusTransactionEvidence(signature, apiKey) {
   const response = await fetch(`https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(apiKey)}`, {
