@@ -658,6 +658,8 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
     status: "checked",
     mint,
     provider: "DexPaprika",
+    fallbackUsed: true,
+    primaryProvider: "GeckoTerminal",
     poolAddress,
     poolLiquidityUsdAtLookup: Number(pool.liquidity_usd || 0) || null,
     timeframe: "7d requested",
