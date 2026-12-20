@@ -432,6 +432,43 @@ async function pumpDeveloperProfile(address, apiKey) {
             : "no_verified_sell_transactions";
   }
 
+  // Aggregate only evidence-backed behaviour across verified creator launches.
+  // A repeated early-exit pattern requires at least two distinct launches with
+  // both an early verified sell and sampled full-exit swap evidence.
+  const launchesWithVerifiedSells = developerExitAnalysis.filter(item => item.uniqueSellTransactionCount > 0);
+  const earlySellLaunches = developerExitAnalysis.filter(item =>
+    Number.isFinite(item.secondsToFirstSell) && item.secondsToFirstSell <= 30 * 60
+  );
+  const sampledFullExitLaunches = developerExitAnalysis.filter(item =>
+    item.fullExitObservedInSample === true
+  );
+  const launchesWithEarlyFullExitEvidence = developerExitAnalysis.filter(item =>
+    Number.isFinite(item.secondsToFirstSell) &&
+    item.secondsToFirstSell <= 30 * 60 &&
+    item.fullExitObservedInSample === true
+  );
+  const repeatedEarlyExitPattern = launchesWithEarlyFullExitEvidence.length >= 2
+    ? "repeated_early_full_exit_evidence_across_verified_launches"
+    : earlySellLaunches.length >= 2
+      ? "repeated_early_sell_activity_full_exit_not_confirmed_across_two_launches"
+      : earlySellLaunches.length === 1
+        ? "single_early_sell_launch_observed"
+        : "no_repeated_early_sell_pattern_observed";
+
+  const developerHistoryIntelligence = {
+    creatorIdentityBasis: "decoded_creator_role_or_argument_verified",
+    verifiedLaunchCountInSample: uniqueLaunches.length,
+    launchesWithVerifiedSells: launchesWithVerifiedSells.length,
+    launchesWithFirstSellWithin30Minutes: earlySellLaunches.length,
+    launchesWithSampledFullExitEvidence: sampledFullExitLaunches.length,
+    launchesWithEarlyFullExitEvidence: launchesWithEarlyFullExitEvidence.length,
+    repeatedEarlyExitPattern,
+    historicalPeakMarketCapStatus: "unavailable",
+    historicalPeakMarketCapNote: "No reliable historical market-cap high-water-mark source is connected to this analysis. SCANGEM will not estimate or invent prior launch ATH values.",
+    historyCoverage: moreHistory || historyPageError ? "partial_recent_history" : "completed_300_transaction_window_or_wallet_history_end",
+    note: "This summary covers only launches verified in the scanned history window. Sampled full-exit evidence is transaction-specific and does not prove malicious intent. A completed scan is not proof of every launch the creator has ever made."
+  };
+
   const scanComplete = !moreHistory && !historyPageError;
   return {
     status: scanComplete ? "checked" : "partial",
