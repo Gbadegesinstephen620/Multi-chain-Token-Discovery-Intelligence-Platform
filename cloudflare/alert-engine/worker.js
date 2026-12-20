@@ -508,10 +508,19 @@ async function pumpDeveloperProfile(address, apiKey) {
 /* ---------- GeckoTerminal historical price high-water mark ---------- */
 const historicalPeakCache = new Map();
 const historicalPeakRate = new Map();
+const historicalPeakCooldown = new Map();
 async function historicalTokenPeak(mint, heliusApiKey) {
   const cached = historicalPeakCache.get(mint);
   if (cached && Date.now() - cached.at < 60 * 60 * 1000) return { ...cached.data, cached: true };
 
+  const cooldown = historicalPeakCooldown.get(mint);
+  if (cooldown && Date.now() < cooldown.until) {
+    const error = new Error("GeckoTerminal rate limit cooldown is active.");
+    error.upstreamStatus = 429;
+    error.retryAfterSeconds = Math.ceil((cooldown.until - Date.now()) / 1000);
+    error.upstreamEndpoint = cooldown.endpoint;
+    throw error;
+  }
   const headers = { "accept": "application/json;version=20230203" };
   const poolsResponse = await fetch(
     "https://api.geckoterminal.com/api/v2/networks/solana/tokens/" + encodeURIComponent(mint) + "/pools?page=1",
@@ -521,6 +530,12 @@ async function historicalTokenPeak(mint, heliusApiKey) {
   if (!poolsResponse.ok) {
     const error = new Error("Historical pool lookup unavailable");
     error.upstreamStatus = poolsResponse.status;
+    error.upstreamEndpoint = "token_pools";
+    if (poolsResponse.status === 429) {
+      const retry = Number(poolsResponse.headers.get("retry-after") || 60);
+      error.retryAfterSeconds = Number.isFinite(retry) && retry > 0 ? Math.min(3600, retry) : 60;
+      historicalPeakCooldown.set(mint, { until: Date.now() + error.retryAfterSeconds * 1000, endpoint: error.upstreamEndpoint });
+    }
     throw error;
   }
   const pools = Array.isArray(poolsPayload.data) ? poolsPayload.data : [];
@@ -564,6 +579,12 @@ async function historicalTokenPeak(mint, heliusApiKey) {
   if (!candlesResponse.ok) {
     const error = new Error("Historical candle lookup unavailable");
     error.upstreamStatus = candlesResponse.status;
+    error.upstreamEndpoint = "pool_ohlcv";
+    if (candlesResponse.status === 429) {
+      const retry = Number(candlesResponse.headers.get("retry-after") || 60);
+      error.retryAfterSeconds = Number.isFinite(retry) && retry > 0 ? Math.min(3600, retry) : 60;
+      historicalPeakCooldown.set(mint, { until: Date.now() + error.retryAfterSeconds * 1000, endpoint: error.upstreamEndpoint });
+    }
     throw error;
   }
   const candleRows = candlesPayload.data?.attributes?.ohlcv_list;
@@ -1249,8 +1270,12 @@ export default {
         console.error("Historical token peak lookup failed", error && error.message, error && error.upstreamStatus);
         return new Response(JSON.stringify({
           ok: false,
-          error: "Historical token price data is temporarily unavailable.",
+          error: Number(error && error.upstreamStatus) === 429
+            ? "GeckoTerminal rate limit reached. SCANGEM has paused repeat requests for this token."
+            : "Historical token price data is temporarily unavailable.",
           upstreamStatus: Number(error && error.upstreamStatus || 0) || null,
+          upstreamEndpoint: error && error.upstreamEndpoint || null,
+          retryAfterSeconds: Number(error && error.retryAfterSeconds || 0) || null,
           note: "No historical market-cap claim is made when the data provider is unavailable."
         }), { status: 502, headers: corsHeaders(origin) });
       }
