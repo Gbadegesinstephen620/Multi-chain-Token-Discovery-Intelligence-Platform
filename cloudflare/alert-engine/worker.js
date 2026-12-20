@@ -73,6 +73,70 @@ async function pumpLaunchHistory(address, apiKey) {
 }
 
 
+const pumpActivityCache = new Map();
+async function pumpDeveloperActivity(address, apiKey) {
+  const url = `https://mainnet.helius-rpc.com/v1/parsed-events/scan?api-key=${encodeURIComponent(apiKey)}`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      address,
+      match: {
+        programs: [{
+          programId: "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+          instructions: ["buy", "buy_exact_sol_in", "buy_v2", "buy_exact_quote_in_v2", "sell", "sell_v2"]
+        }]
+      },
+      limit: 100,
+      budget: { maxScannedTransactions: 2000 }
+    })
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.error) {
+    const err = new Error("Parsed trading-history scan failed");
+    err.upstreamStatus = response.status;
+    throw err;
+  }
+  const rows = Array.isArray(data.data) ? data.data : [];
+  const trades = [];
+  for (const row of rows) {
+    const parsed = row.parsed || {};
+    const instructions = Array.isArray(parsed.instructions) ? parsed.instructions : [];
+    for (const ix of instructions) {
+      const program = String(ix.programName || "").toLowerCase();
+      const name = String(ix.instructionName || "").toLowerCase();
+      if (!program.includes("pump") && !["buy","buy_exact_sol_in","buy_v2","buy_exact_quote_in_v2","sell","sell_v2"].includes(name)) continue;
+      const side = name.startsWith("buy") ? "buy" : name.startsWith("sell") ? "sell" : null;
+      if (!side) continue;
+      const args = ix.decoded?.args || {};
+      const accounts = Array.isArray(ix.decoded?.accounts) ? ix.decoded.accounts : [];
+      const mintAccount = accounts.find(a => /^(mint|base_mint|token_mint)$/i.test(String(a.name || "")));
+      const mint = args.mint || args.base_mint || args.token_mint || mintAccount?.pubkey || null;
+      trades.push({
+        side,
+        instruction: name,
+        mint: typeof mint === "string" ? mint : null,
+        blockTime: Number(row.blockTime || parsed.blockTime || 0) || null,
+        signature: row.signature || null
+      });
+    }
+  }
+  const scan = data.scan || {};
+  return {
+    status: data.paginationToken ? "partial" : "checked",
+    wallet: address,
+    trades,
+    tradeCount: trades.length,
+    scannedTransactions: Number(scan.scannedTransactions || 0),
+    matchedTransactions: Number(scan.matchedTransactions || rows.length),
+    creditsCharged: Number(scan.creditsCharged || 0),
+    stoppedOn: scan.stoppedOn || "unknown",
+    moreHistory: Boolean(data.paginationToken),
+    note: "Pump.fun trade instructions only. A buy or sell is not automatically proof of a developer exit; token and wallet roles must be reconciled before risk scoring."
+  };
+}
+
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
 }
@@ -343,6 +407,36 @@ export default {
         }), {
           status: 502, headers: corsHeaders(origin)
         });
+      }
+    }
+
+
+    if (url.pathname === "/helius-pump-activity" && request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(request.headers.get("Origin")) });
+    }
+
+    if (request.method === "GET" && url.pathname === "/helius-pump-activity") {
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== SITE_ORIGIN) return new Response(JSON.stringify({ok:false,error:"Origin not allowed."}), {status:403,headers:corsHeaders(origin)});
+      if (!env.HELIUS_API_KEY) return new Response(JSON.stringify({ok:false,error:"HELIUS_API_KEY secret is not configured."}), {status:503,headers:corsHeaders(origin)});
+      const address = (url.searchParams.get("address") || "").trim();
+      if (!validSolanaAddress(address)) return new Response(JSON.stringify({ok:false,error:"Provide a valid Solana wallet address."}), {status:400,headers:corsHeaders(origin)});
+      const now = Date.now();
+      const cached = pumpActivityCache.get(address);
+      if (cached && now - cached.at < 15 * 60 * 1000) return new Response(JSON.stringify({ok:true,cached:true,...cached.data}), {status:200,headers:corsHeaders(origin)});
+      const client = request.headers.get("CF-Connecting-IP") || "unknown";
+      const rate = launchHistoryRate.get(client) || {at:now,count:0};
+      if (now - rate.at > 60 * 1000) { rate.at = now; rate.count = 0; }
+      rate.count += 1;
+      launchHistoryRate.set(client,rate);
+      if (rate.count > 8) return new Response(JSON.stringify({ok:false,error:"Rate limit reached. Try again in a minute."}), {status:429,headers:corsHeaders(origin)});
+      try {
+        const data = await pumpDeveloperActivity(address,env.HELIUS_API_KEY);
+        pumpActivityCache.set(address,{at:now,data});
+        return new Response(JSON.stringify({ok:true,cached:false,...data}), {status:200,headers:corsHeaders(origin)});
+      } catch (error) {
+        console.error("Pump.fun developer activity scan failed",error && error.message,error && error.upstreamStatus);
+        return new Response(JSON.stringify({ok:false,error:"Developer trading history is temporarily unavailable.",upstreamStatus:Number(error && error.upstreamStatus || 0) || null}), {status:502,headers:corsHeaders(origin)});
       }
     }
 
