@@ -549,12 +549,12 @@ async function historicalTokenPeak(mint, heliusApiKey) {
   if (!poolAddress) throw new Error("Pool address missing from historical data response");
   const createdAt = attrs.pool_created_at ? Date.parse(attrs.pool_created_at) / 1000 : 0;
   const ageSeconds = createdAt ? Math.max(0, Date.now() / 1000 - createdAt) : 0;
-  const timeframe = ageSeconds > 45 * 86400 ? "day" : ageSeconds > 86400 ? "hour" : "minute";
+  const timeframe = ageSeconds > 40 * 86400 ? "day" : ageSeconds > 3 * 86400 ? "hour" : "minute";
   const ohlcvUrl = new URL(
     "https://api.geckoterminal.com/api/v2/networks/solana/pools/" +
     encodeURIComponent(poolAddress) + "/ohlcv/" + timeframe
   );
-  ohlcvUrl.searchParams.set("aggregate", "1");
+  ohlcvUrl.searchParams.set("aggregate", timeframe === "minute" ? "5" : "1");
   ohlcvUrl.searchParams.set("limit", "1000");
   ohlcvUrl.searchParams.set("currency", "usd");
   ohlcvUrl.searchParams.set("token", mint);
