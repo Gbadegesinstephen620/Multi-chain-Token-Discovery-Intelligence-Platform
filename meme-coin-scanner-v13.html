@@ -2162,6 +2162,8 @@ const heliusHistoryCache = new Map();
 const HELIUS_CREATOR_PROFILE_URL = "https://scangem-alert-engine.gbadegesinstephen620.workers.dev/helius-developer-profile";
 const creatorProfileCache = new Map();
 const creatorProfilePending = new Set();
+const HISTORICAL_TOKEN_PEAK_URL = "https://scangem-alert-engine.gbadegesinstephen620.workers.dev/historical-token-peak";
+const historicalPeakUiCache = new Map();
 function creatorAnalysisBlock(dep, mint, chain){
   if (chain !== "solana" || !dep?.wallet) return "";
   return `<div class="sec creator-analysis"><h4>Creator identity &amp; exit analysis</h4>
@@ -2183,6 +2185,20 @@ function renderCreatorAnalysisResult(data, mint){
     const progress=`Scanned ${Number(data.historySampled||0)} of up to ${Number(data.historyLimit||300)} transactions across ${Number(data.historyPagesScanned||0)} page(s).`;
     return `<div class="q"><div class="q-top"><span>Creator identity</span><span class="qb warn">Not verified</span></div><p>${esc(roleText)}</p><p>${esc(progress)} ${partial ? "More history remains unscanned, so this result is inconclusive." : "No more history was reported in this scan, but this still does not prove the wallet has no connection to the token."}</p><p>No creator-exit analysis was produced for this token. Do not treat this address as a verified developer wallet or infer selling behaviour from these unverified instructions.</p>${data.historyPageError ? `<p class="note">${esc(data.historyPageError)}</p>` : ""}</div>`;
   }
+
+  const verifiedLaunches=(data.launches||[]).filter(x=>x && x.creatorVerified===true && x.mint).slice(0,3);
+  const historicalPeakCards=verifiedLaunches.length ? `
+    <div class="sec" style="margin-top:10px">
+      <h4>Historical price &amp; FDV evidence</h4>
+      <p class="note">Check indexed price history for up to three verified launches. Historical market cap is shown only when supported; an FDV proxy uses current total supply and is not historical circulating market cap.</p>
+      <div class="qgrid">${verifiedLaunches.map(item=>`
+        <div class="q">
+          <div class="q-top"><span>${esc(String(item.mint).slice(0,5)+"…"+String(item.mint).slice(-5))}</span><span class="qb">Verified launch</span></div>
+          <button class="btn sm" type="button" data-historical-peak data-mint="${esc(item.mint)}">Check historical price high</button>
+          <div class="note" data-historical-peak-result="${esc(item.mint)}">Historical price data not checked yet.</div>
+        </div>`).join("")}</div>
+    </div>` : "";
+
   const checks=analysis.transactionBalanceEvidence||[];
   const evidence=checks.map(x=>`<div class="q"><div class="q-top"><span>${esc(x.activity==="full_exit_swap_evidence"?"Full exit observed":x.activity==="partial_exit_swap_evidence"?"Partial exit observed":"Other transaction evidence")}</span><span class="qb ${x.activity==="full_exit_swap_evidence"?"bad":"warn"}">${Number(x.percentBalanceReduced||0).toFixed(2)}% balance reduction</span></div><p>${creatorTime(x.blockTime)} · ${x.counterpartMatched?"matching counterparty increase observed":"counterparty not matched"}</p></div>`).join("");
   const full=analysis.fullExitObservedInSample===true;
@@ -2193,9 +2209,49 @@ function renderCreatorAnalysisResult(data, mint){
     <div class="q"><div class="q-top"><span>Sell activity</span><b class="num">${Number(analysis.uniqueSellTransactionCount||0).toLocaleString()} transactions</b></div><p>${Number(analysis.verifiedSellInstructionCount||0).toLocaleString()} verified sell instructions · ${Number(analysis.sellEpisodes?.length||0)} episode(s) · ${analysis.sellingDurationSeconds==null?"duration unavailable":Math.floor(analysis.sellingDurationSeconds/60)+"m "+(analysis.sellingDurationSeconds%60)+"s"}</p></div>
     <div class="q"><div class="q-top"><span>Sampled balance evidence</span><span class="qb ${full?"bad":"warn"}">${full?"Full exit observed":"No full exit observed in sample"}</span></div><p>${checks.length} transaction(s) inspected. ${full?"A sampled transaction showed a 100% balance reduction with a matching counterparty increase.":"Sampled transactions did not show a confirmed full exit."}</p></div>
   </div>
-  <p class="note" style="margin-top:8px">${statusNote} Sell instructions in one episode are not separate independent decisions. A sampled full exit is strong transaction evidence, not proof of a rug or malicious intent.</p>
+  ${historicalPeakCards}\n  <p class="note" style="margin-top:8px">${statusNote} Sell instructions in one episode are not separate independent decisions. A sampled full exit is strong transaction evidence, not proof of a rug or malicious intent.</p>
   ${evidence ? '<div class="qgrid" style="margin-top:8px">'+evidence+'</div>' : ""}`;
 }
+
+async function runHistoricalPeak(button){
+  const mint=button.dataset.mint;
+  const resultEl=button.parentElement.querySelector("[data-historical-peak-result]");
+  if(!mint || !resultEl) return;
+  if(historicalPeakUiCache.has(mint)){
+    resultEl.innerHTML=renderHistoricalPeak(historicalPeakUiCache.get(mint));
+    return;
+  }
+  button.disabled=true;
+  button.textContent="Checking history…";
+  resultEl.textContent="Loading historical pool candles and current on-chain supply…";
+  try{
+    const response=await fetch(HISTORICAL_TOKEN_PEAK_URL+"?mint="+encodeURIComponent(mint));
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok || !data.ok) throw new Error(data.error||"Historical price lookup unavailable");
+    historicalPeakUiCache.set(mint,data);
+    resultEl.innerHTML=renderHistoricalPeak(data);
+    button.textContent="Refresh historical data";
+  }catch(error){
+    resultEl.textContent="Historical data unavailable: "+(error.message||"Request failed")+". No market-cap claim is made.";
+    button.textContent="Retry historical data";
+  }finally{
+    button.disabled=false;
+  }
+}
+function renderHistoricalPeak(data){
+  if(!data || data.status!=="checked") return '<p class="note">No usable historical pool candles were found. Historical market cap remains unavailable.</p>';
+  const peakDate=data.historicalPeakPriceTime ? new Date(Number(data.historicalPeakPriceTime)).toLocaleString() : "Time unavailable";
+  const price=Number(data.historicalPeakPriceUsd||0);
+  const fdv=Number(data.historicalFdvProxy||0);
+  return `<div class="note" style="margin-top:8px">
+    <p><b>Highest observed pool price:</b> ${price>0?"$"+price.toPrecision(6):"Unavailable"}</p>
+    <p><b>Candle time:</b> ${esc(peakDate)} · ${Number(data.candleCount||0)} candles · ${esc(data.timeframe||"")} timeframe</p>
+    <p><b>Historical market cap:</b> Unavailable — no historical circulating-supply record.</p>
+    <p><b>FDV proxy:</b> ${fdv>0?esc(fmt(fdv)):"Unavailable"} ${fdv>0?"(historical price × current total supply)":""}</p>
+    <p>Provider: GeckoTerminal. ${esc(data.note||"")}</p>
+  </div>`;
+}
+
 async function runCreatorAnalysis(button){
   const wallet=button.dataset.wallet, mint=button.dataset.mint;
   if (!wallet || !mint) return;
@@ -2632,6 +2688,7 @@ function degenBoot(){
   $("dgTest").addEventListener("click", async () => { await askPermission(); notify("Test alert", "Notifications are working. You'll hear this sound for picks and sell alerts.", "info", "test"); });
   document.addEventListener("click", e => {
     const creator = e.target.closest("[data-creator-analysis]"); if (creator) return runCreatorAnalysis(creator);
+    const historicalPeak = e.target.closest("[data-historical-peak]"); if (historicalPeak) return runHistoricalPeak(historicalPeak);
     const g = e.target.closest("[data-gate]"); if (g) return openGate(g.dataset.gate);
     if (e.target.closest("[data-gate-close]")) return closeGate();
     if (e.target.closest("#gateGo")) return confirmGate();
