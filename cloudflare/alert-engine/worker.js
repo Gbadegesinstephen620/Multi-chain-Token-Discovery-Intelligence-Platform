@@ -507,6 +507,7 @@ async function pumpDeveloperProfile(address, apiKey) {
 
 /* ---------- GeckoTerminal historical price high-water mark ---------- */
 const historicalPeakCache = new Map();
+const historicalPeakRate = new Map();
 async function historicalTokenPeak(mint, heliusApiKey) {
   const cached = historicalPeakCache.get(mint);
   if (cached && Date.now() - cached.at < 60 * 60 * 1000) return { ...cached.data, cached: true };
@@ -1224,6 +1225,21 @@ export default {
       if (!env.HELIUS_API_KEY) return new Response(JSON.stringify({ ok: false, error: "HELIUS_API_KEY secret is not configured." }), { status: 503, headers: corsHeaders(origin) });
       const mint = (url.searchParams.get("mint") || "").trim();
       if (!validSolanaAddress(mint)) return new Response(JSON.stringify({ ok: false, error: "Provide a valid Solana token mint." }), { status: 400, headers: corsHeaders(origin) });
+      const cachedPeak = historicalPeakCache.get(mint);
+      if (cachedPeak && Date.now() - cachedPeak.at < 60 * 60 * 1000) {
+        return new Response(JSON.stringify({ ok: true, ...cachedPeak.data, cached: true }), { status: 200, headers: corsHeaders(origin) });
+      }
+      const now = Date.now();
+      const client = request.headers.get("CF-Connecting-IP") || "unknown";
+      for (const key of ["global", client]) {
+        const rate = historicalPeakRate.get(key) || { at: now, count: 0 };
+        if (now - rate.at > 60 * 1000) { rate.at = now; rate.count = 0; }
+        rate.count += 1;
+        historicalPeakRate.set(key, rate);
+        if (rate.count > (key === "global" ? 4 : 2)) {
+          return new Response(JSON.stringify({ ok: false, error: "Historical data rate limit reached. Try again in a minute." }), { status: 429, headers: corsHeaders(origin) });
+        }
+      }
       try {
         const data = await historicalTokenPeak(mint, env.HELIUS_API_KEY);
         return new Response(JSON.stringify({ ok: true, ...data }), { status: 200, headers: corsHeaders(origin) });
