@@ -525,10 +525,11 @@ async function historicalTokenPeak(mint, heliusApiKey) {
   }
   const pools = Array.isArray(poolsPayload.data) ? poolsPayload.data : [];
   const matchingPools = pools.filter(pool => {
-    const attrs = pool.attributes || {};
     const base = String(pool.relationships?.base_token?.data?.id || "").replace(/^solana_/, "");
     const quote = String(pool.relationships?.quote_token?.data?.id || "").replace(/^solana_/, "");
-    return base === mint || quote === mint || String(attrs.address || pool.id || "").length > 0;
+    // The token-pools endpoint is scoped to this mint. When relationships are
+    // present, still require an exact base/quote match before selecting a pool.
+    return (!base && !quote) || base === mint || quote === mint;
   });
   const pool = matchingPools.sort((a, b) =>
     Number(b.attributes?.reserve_in_usd || 0) - Number(a.attributes?.reserve_in_usd || 0)
