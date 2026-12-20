@@ -780,13 +780,27 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
     reason: evidenceReason,
     limitation: "Pool-lifetime coverage measures returned candles against expected intervals since pool creation. Seven-day coverage measures the requested seven-day window. Neither proves all-venue ATH coverage or historical circulating market cap."
   };
-  const peakCoverage = peakPool.tenMinuteCoverage || peakPool.hourlyCoverage || {};
+  // Headline metrics describe the interval that actually supplied the peak.
+  const peakCoverage = peakPool.peakInterval === "1h"
+    ? (peakPool.hourlyCoverage || {})
+    : (peakPool.tenMinuteCoverage || {});
+  const peakSourceCandles = peakPool.peakInterval === "1h"
+    ? peakPool.hourlyCandles
+    : peakPool.tenMinuteCandles;
   const data = {
     status: "checked", mint, provider: "DexPaprika",
     fallbackUsed: true, primaryProvider: "GeckoTerminal",
     poolAddress: peakPool.poolAddress,
     peakSourcePoolLiquidityUsdAtLookup: Number(peakPool.pool.liquidity_usd || 0) || null,
     peakSourceInterval: peakPool.peakInterval,
+    peakSourceHistoryStart: peakCoverage.historyStart ?? null,
+    peakSourceHistoryEnd: peakCoverage.historyEnd ?? null,
+    peakSourceObservedSpanHours: peakCoverage.observedSpanHours ?? null,
+    peakSourceCandleCount: peakSourceCandles.length,
+    peakSourceExpectedCandlesInObservedSpan: peakCoverage.expectedCandlesInObservedSpan ?? null,
+    peakSourceCandleDensityPercent: peakCoverage.candleDensityPercent ?? null,
+    peakSourceSevenDayCoveragePercent: peakCoverage.historyCoveragePercent ?? null,
+    peakSourceCoverageStatus: peakCoverage.historyCoverageStatus ?? "unavailable",
     poolCountFound: pools.length, poolCountChecked: poolResults.length,
     poolCountWithCandles: usablePools.length,
     poolSelection: "up_to_5_highest_liquidity_indexed_pools",
@@ -940,6 +954,15 @@ async function historicalTokenPeak(mint, heliusApiKey) {
     candleIntervalSeconds,
     candleCount: candles.length,
     ...coverage,
+    peakSourceInterval: timeframe === "minute" ? "5m" : timeframe === "hour" ? "1h" : "1d",
+    peakSourceHistoryStart: coverage.historyStart ?? null,
+    peakSourceHistoryEnd: coverage.historyEnd ?? null,
+    peakSourceObservedSpanHours: coverage.observedSpanHours ?? null,
+    peakSourceCandleCount: candles.length,
+    peakSourceExpectedCandlesInObservedSpan: coverage.expectedCandlesInObservedSpan ?? null,
+    peakSourceCandleDensityPercent: coverage.candleDensityPercent ?? null,
+    peakSourceSevenDayCoveragePercent: coverage.historyCoveragePercent ?? null,
+    peakSourceCoverageStatus: coverage.historyCoverageStatus ?? "observed_span_only",
     historicalPeakPriceUsd: peakPriceUsd,
     historicalPeakPriceTime: Number(peak[0]),
     currentTotalSupply: Number.isFinite(currentSupply) ? currentSupply : null,
