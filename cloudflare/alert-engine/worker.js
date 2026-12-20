@@ -157,9 +157,14 @@ async function heliusTransactionEvidence(signature, apiKey) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload.error) {
-    const err = new Error("Helius transaction lookup failed");
-    err.upstreamStatus = response.status;
-    throw err;
+    const providerError = payload.error || {};
+    return {
+      status: "provider_error",
+      upstreamStatus: response.status,
+      providerErrorCode: Number(providerError.code || 0) || null,
+      providerMessage: String(providerError.message || "Helius returned an unrecognized RPC error.").replace(/[\\r\\n\\t]+/g, " ").slice(0, 240),
+      note: "The request reached Helius, but the RPC method returned an error. No developer-risk conclusion was made."
+    };
   }
   const tx = payload.result;
   if (!tx) return { status: "not_found_or_not_confirmed", signature };
