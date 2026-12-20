@@ -631,6 +631,15 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
     const hourlyCoverage = hourly.candles.length
       ? historicalCoverageMetrics(hourly.candles, getTime, 3600, 7 * 86400)
       : null;
+    // Compare returned candles with expected intervals since pool creation.
+    // Keep this separate from seven-day coverage and density within returned spans.
+    const poolAgeSeconds = createdAtSeconds != null ? Math.max(0, nowSeconds - createdAtSeconds) : null;
+    const expectedTenMinuteSinceCreation = poolAgeSeconds != null ? Math.max(1, Math.floor(poolAgeSeconds / 600) + 1) : null;
+    const expectedHourlySinceCreation = poolAgeSeconds != null ? Math.max(1, Math.floor(poolAgeSeconds / 3600) + 1) : null;
+    const poolLifetimeCoveragePercent10m = expectedTenMinuteSinceCreation
+      ? Math.min(100, Math.round(tenMinute.candles.length / expectedTenMinuteSinceCreation * 1000) / 10) : null;
+    const poolLifetimeCoveragePercent1h = expectedHourlySinceCreation
+      ? Math.min(100, Math.round(hourly.candles.length / expectedHourlySinceCreation * 1000) / 10) : null;
     const candidates = [];
     if (tenMinutePeak) candidates.push({ row: tenMinutePeak, interval: "10m" });
     if (hourlyPeak) candidates.push({ row: hourlyPeak, interval: "1h" });
@@ -644,6 +653,10 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
       hourlyCandles: hourly.candles,
       tenMinuteCoverage,
       hourlyCoverage,
+      expectedTenMinuteSinceCreation,
+      expectedHourlySinceCreation,
+      poolLifetimeCoveragePercent10m,
+      poolLifetimeCoveragePercent1h,
       tenMinuteErrorStatus: tenMinute.errorStatus,
       hourlyErrorStatus: hourly.errorStatus,
       peakPriceUsd: peak ? getHigh(peak.row) : null,
@@ -703,9 +716,13 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
     observedSpanHours10m: item.tenMinuteCoverage ? item.tenMinuteCoverage.observedSpanHours : null,
     historyCoveragePercent10m: item.tenMinuteCoverage ? item.tenMinuteCoverage.historyCoveragePercent : null,
     candleDensityPercent10m: item.tenMinuteCoverage ? item.tenMinuteCoverage.candleDensityPercent : null,
+    poolLifetimeCoveragePercent10m: item.poolLifetimeCoveragePercent10m,
+    expectedTenMinuteSinceCreation: item.expectedTenMinuteSinceCreation,
     observedSpanHours1h: item.hourlyCoverage ? item.hourlyCoverage.observedSpanHours : null,
     historyCoveragePercent1h: item.hourlyCoverage ? item.hourlyCoverage.historyCoveragePercent : null,
     candleDensityPercent1h: item.hourlyCoverage ? item.hourlyCoverage.candleDensityPercent : null,
+    poolLifetimeCoveragePercent1h: item.poolLifetimeCoveragePercent1h,
+    expectedHourlySinceCreation: item.expectedHourlySinceCreation,
     peakPrice10m: item.tenMinuteCandles.length ? Math.max(...item.tenMinuteCandles.map(getHigh)) : null,
     peakPrice1h: item.hourlyCandles.length ? Math.max(...item.hourlyCandles.map(getHigh)) : null,
     upstreamStatus10m: item.tenMinuteErrorStatus,
@@ -713,38 +730,40 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
   }));
   const qualifiedCoveragePools = poolResults.map(item => {
     const ageHours = item.poolAgeHoursAtLookup;
-    const availableHours = ageHours == null ? null : Math.min(168, ageHours);
-    const observedHours = Math.max(
-      Number(item.tenMinuteCoverage?.observedSpanHours || 0),
-      Number(item.hourlyCoverage?.observedSpanHours || 0)
-    );
-    const ageWindowCoveragePercent = availableHours > 0
-      ? Math.min(100, observedHours / availableHours * 100)
-      : null;
+    const lifetimeValues = [item.poolLifetimeCoveragePercent10m, item.poolLifetimeCoveragePercent1h]
+      .filter(value => value != null && Number.isFinite(Number(value)));
+    const poolLifetimeCoveragePercent = lifetimeValues.length ? Math.max(...lifetimeValues.map(Number)) : null;
     const densityValues = [item.tenMinuteCoverage?.candleDensityPercent, item.hourlyCoverage?.candleDensityPercent]
-      .filter(value => Number.isFinite(Number(value)));
+      .filter(value => value != null && Number.isFinite(Number(value)));
     const bestDensityPercent = densityValues.length ? Math.max(...densityValues.map(Number)) : null;
+    const sevenDayValues = [item.tenMinuteCoverage?.historyCoveragePercent, item.hourlyCoverage?.historyCoveragePercent]
+      .filter(value => value != null && Number.isFinite(Number(value)));
+    const sevenDayCoveragePercent = sevenDayValues.length ? Math.max(...sevenDayValues.map(Number)) : null;
     const hasMeaningfulSample = item.hourlyCandles.length >= 6 || item.tenMinuteCandles.length >= 12;
-    const qualifies = hasMeaningfulSample && bestDensityPercent != null && bestDensityPercent >= 60;
-    return { poolAddress: item.poolAddress, ageHours, ageWindowCoveragePercent, bestDensityPercent, hasMeaningfulSample, qualifies };
+    const qualifies = hasMeaningfulSample && poolLifetimeCoveragePercent != null &&
+      bestDensityPercent != null && bestDensityPercent >= 60;
+    return { poolAddress: item.poolAddress, ageHours, poolLifetimeCoveragePercent, sevenDayCoveragePercent, bestDensityPercent, hasMeaningfulSample, qualifies };
   });
   const qualifiedPoolCount = qualifiedCoveragePools.filter(item => item.qualifies).length;
-  const bestAgeCoverage = qualifiedCoveragePools.reduce((best, item) =>
-    item.ageWindowCoveragePercent != null && item.ageWindowCoveragePercent > best
-      ? item.ageWindowCoveragePercent : best, 0);
+  const bestLifetimeCoverage = qualifiedCoveragePools.reduce((best, item) =>
+    item.qualifies && item.poolLifetimeCoveragePercent != null && item.poolLifetimeCoveragePercent > best
+      ? item.poolLifetimeCoveragePercent : best, 0);
   const bestDensity = qualifiedCoveragePools.reduce((best, item) =>
-    item.bestDensityPercent != null && item.bestDensityPercent > best
+    item.qualifies && item.bestDensityPercent != null && item.bestDensityPercent > best
       ? item.bestDensityPercent : best, 0);
+  const bestSevenDayCoverage = qualifiedCoveragePools.reduce((best, item) =>
+    item.sevenDayCoveragePercent != null && item.sevenDayCoveragePercent > best
+      ? item.sevenDayCoveragePercent : best, 0);
   const oldestPoolAgeHours = qualifiedCoveragePools.reduce((best, item) =>
     item.ageHours != null && item.ageHours > best ? item.ageHours : best, 0);
   let evidenceGrade = "weak";
-  let evidenceReason = "The returned sample is too small or sparse to support a dependable historical peak.";
-  if (oldestPoolAgeHours >= 72 && qualifiedPoolCount >= 2 && bestAgeCoverage >= 80 && bestDensity >= 75) {
+  let evidenceReason = "The returned sample is too small, sparse, or lacks pool-creation timing needed to assess lifetime coverage.";
+  if (oldestPoolAgeHours >= 72 && qualifiedPoolCount >= 2 && bestLifetimeCoverage >= 80 && bestDensity >= 75) {
     evidenceGrade = "strong";
-    evidenceReason = "At least two pools have meaningful candle samples, strong candle density, and broad coverage relative to their available pool age.";
-  } else if (qualifiedPoolCount >= 1 && bestAgeCoverage >= 70 && bestDensity >= 60) {
+    evidenceReason = "At least two pools have meaningful samples; the best qualifying pool has strong candle-count coverage since creation and good density. Seven-day coverage is reported separately.";
+  } else if (qualifiedPoolCount >= 1 && bestLifetimeCoverage >= 70 && bestDensity >= 60) {
     evidenceGrade = "moderate";
-    evidenceReason = "At least one pool has a meaningful, reasonably dense sample covering most of its observed lifetime, but pool age or cross-pool coverage is still limited.";
+    evidenceReason = "At least one pool has a meaningful sample with reasonable candle-count coverage since creation and adequate density. Seven-day history and cross-pool coverage remain separate limitations.";
   }
   const evidenceConfidence = {
     grade: evidenceGrade,
@@ -752,12 +771,14 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
     qualifiedPoolCount,
     poolsChecked: poolResults.length,
     oldestPoolAgeHours: oldestPoolAgeHours || null,
-    bestPoolAgeWindowCoveragePercent: bestAgeCoverage || null,
+    coverageBasis: "returned_candle_count_vs_expected_candles_since_pool_creation",
+    bestPoolLifetimeCoveragePercent: bestLifetimeCoverage || null,
+    bestPoolSevenDayCoveragePercent: bestSevenDayCoverage || null,
     bestCandleDensityPercent: bestDensity || null,
     peakReliability: evidenceGrade === "weak" ? "low" : evidenceGrade === "moderate" ? "limited" : "higher",
     historicalPeakClaimAllowed: false,
     reason: evidenceReason,
-    limitation: "This is an evidence-quality assessment of returned pool candles, not proof of an all-time high across every venue or of historical circulating market cap."
+    limitation: "Pool-lifetime coverage measures returned candles against expected intervals since pool creation. Seven-day coverage measures the requested seven-day window. Neither proves all-venue ATH coverage or historical circulating market cap."
   };
   const peakCoverage = peakPool.tenMinuteCoverage || peakPool.hourlyCoverage || {};
   const data = {
