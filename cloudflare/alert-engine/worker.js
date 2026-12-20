@@ -471,15 +471,57 @@ async function heliusWalletBehaviour(address, apiKey) {
     const holdingSeconds = firstInflow && firstExitAfterInflow
       ? firstExitAfterInflow.blockTime - firstInflow.blockTime
       : null;
+
+    // Several swaps close together may be one liquidation sequence, not separate decisions.
+    // Group swap-supported exits for this mint when consecutive events are within 120 seconds.
+    const sortedExits = exits.slice().sort((a, b) => Number(a.blockTime || 0) - Number(b.blockTime || 0));
+    const swapExitEpisodes = [];
+    for (const event of sortedExits) {
+      const previous = swapExitEpisodes[swapExitEpisodes.length - 1];
+      const eventTime = Number(event.blockTime || 0);
+      const previousTime = previous ? Number(previous.lastEventAt || 0) : 0;
+      if (!previous || !eventTime || !previousTime || eventTime - previousTime > 120) {
+        swapExitEpisodes.push({
+          startedAt: event.blockTime,
+          endedAt: event.blockTime,
+          lastEventAt: event.blockTime,
+          transactionCount: 1,
+          fullExitObserved: event.type === "full_exit_swap_evidence",
+          transactionSignatures: event.signature ? [event.signature] : [],
+          combinedBalanceReductionPercent: Number(event.percentBalanceReduced || 0)
+        });
+      } else {
+        previous.endedAt = event.blockTime;
+        previous.lastEventAt = event.blockTime;
+        previous.transactionCount += 1;
+        previous.fullExitObserved = previous.fullExitObserved || event.type === "full_exit_swap_evidence";
+        if (event.signature && !previous.transactionSignatures.includes(event.signature)) {
+          previous.transactionSignatures.push(event.signature);
+        }
+        const priorRetained = 1 - (previous.combinedBalanceReductionPercent / 100);
+        const eventRetained = 1 - (Number(event.percentBalanceReduced || 0) / 100);
+        previous.combinedBalanceReductionPercent = Math.round((1 - priorRetained * eventRetained) * 10000) / 100;
+      }
+    }
+    for (const episode of swapExitEpisodes) {
+      delete episode.lastEventAt;
+      episode.durationSeconds = episode.startedAt && episode.endedAt
+        ? Math.max(0, episode.endedAt - episode.startedAt)
+        : null;
+      episode.combinedBalanceReductionPercent = Math.min(100, episode.combinedBalanceReductionPercent);
+    }
+
     return {
       mint: item.mint,
       observedInflowCount: inflows.length,
       swapEvidenceExitCount: exits.length,
+      swapExitEpisodeCount: swapExitEpisodes.length,
       confirmedSwapExitCount: exits.filter(event => event.type === "full_exit_swap_evidence").length,
       partialSwapExitCount: exits.filter(event => event.type === "partial_exit_swap_evidence").length,
       firstObservedInflowAt: firstInflow ? firstInflow.blockTime : null,
       firstObservedExitAfterInflowAt: firstExitAfterInflow ? firstExitAfterInflow.blockTime : null,
       observedHoldingSeconds: holdingSeconds,
+      swapExitEpisodes,
       events: item.events
     };
   }).sort((a, b) => b.swapEvidenceExitCount - a.swapEvidenceExitCount);
