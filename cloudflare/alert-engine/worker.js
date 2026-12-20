@@ -141,26 +141,56 @@ async function pumpDeveloperActivity(address, apiKey) {
 
 const developerProfileCache = new Map();
 async function pumpDeveloperProfile(address, apiKey) {
-  const response = await fetch(`https://mainnet.helius-rpc.com/v1/parsed-events/transaction-history?api-key=${encodeURIComponent(apiKey)}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
+  // Bound each profile lookup to 3 pages (up to 300 transactions) to
+  // control Helius usage while looking further back for creator activity.
+  const maxHistoryPages = 3;
+  const rowsBySignature = new Map();
+  let paginationToken = null;
+  let pagesScanned = 0;
+  let moreHistory = false;
+  let historyPageError = null;
+
+  while (pagesScanned < maxHistoryPages) {
+    const requestBody = {
       address,
       limit: 100,
       sortOrder: "desc",
       commitment: "confirmed",
       status: "succeeded",
       tokenAccounts: "balanceChanged"
-    })
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.error) {
-    const err = new Error("Parsed developer history request failed");
-    err.upstreamStatus = response.status;
-    throw err;
+    };
+    if (paginationToken) requestBody.paginationToken = paginationToken;
+
+    const response = await fetch(`https://mainnet.helius-rpc.com/v1/parsed-events/transaction-history?api-key=${encodeURIComponent(apiKey)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(requestBody)
+    });
+    const page = await response.json().catch(() => ({}));
+    if (!response.ok || page.error) {
+      const err = new Error("Parsed developer history request failed");
+      err.upstreamStatus = response.status;
+      if (pagesScanned > 0) {
+        historyPageError = "A later history page failed; results include only successfully retrieved pages.";
+        break;
+      }
+      throw err;
+    }
+
+    pagesScanned++;
+    const pageRows = Array.isArray(page.data) ? page.data : [];
+    for (const row of pageRows) {
+      const signature = row?.signature || row?.parsed?.signature;
+      const key = signature || `page-${pagesScanned}-row-${rowsBySignature.size}`;
+      if (!rowsBySignature.has(key)) rowsBySignature.set(key, row);
+    }
+
+    paginationToken = page.paginationToken || null;
+    if (!paginationToken) break;
   }
 
-  const rows = Array.isArray(data.data) ? data.data : [];
+  moreHistory = Boolean(paginationToken);
+  const rows = [...rowsBySignature.values()];
   const launches = [];
   const tradeEvents = [];
   const tokenMovements = [];
@@ -281,13 +311,15 @@ async function pumpDeveloperProfile(address, apiKey) {
 
   const uniqueLaunches = [...new Map(launches.map(item => [item.signature + ":" + item.mint, item])).values()];
   const uniqueTrades = [...new Map(tradeEvents.map(item => [item.signature + ":" + item.side + ":" + item.mint, item])).values()];
-  const scanComplete = !data.paginationToken;
+  const scanComplete = !moreHistory && !historyPageError;
   return {
     status: scanComplete ? "checked" : "partial",
     wallet: address,
     historySampled: rows.length,
-    historyLimit: 100,
-    moreHistory: Boolean(data.paginationToken),
+    historyLimit: maxHistoryPages * 100,
+    historyPagesScanned: pagesScanned,
+    moreHistory,
+    historyPageError,
     launches: uniqueLaunches,
     launchCountInSample: uniqueLaunches.length,
     pumpTradeInstructions: uniqueTrades,
@@ -297,7 +329,7 @@ async function pumpDeveloperProfile(address, apiKey) {
     walletRoleMatchedInstructions: walletRoleMatched,
     tokenMovements,
     tokenMovementCount: tokenMovements.length,
-    note: "One page of recent parsed wallet history only. Trade counts include only wallet-role-verified buy/sell instructions; mirrored event records and unverified instructions are excluded. A limited diagnostic sample now exposes only relevant wallet, user, mint and decoded-argument fields for unverified trades to improve buy-side parsing. Launch detection still requires a decoded creator role and may miss launches. No Degen score is changed."
+    note: "Scans up to three pages (300 transactions) of recent parsed wallet history. Each page is a separate Helius Parsed Events history request. Trade counts include only wallet-role-verified buy/sell instructions; mirrored event records and unverified instructions are excluded. A limited diagnostic sample exposes relevant wallet, user, mint and decoded-argument fields for unverified trades. Launch detection still requires a decoded creator role and may miss launches. If moreHistory is true, older records remain unscanned. No Degen score is changed."
   };
 }
 
