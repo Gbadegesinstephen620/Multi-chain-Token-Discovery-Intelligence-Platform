@@ -84,7 +84,6 @@ async function pumpDeveloperActivity(address, apiKey) {
       match: {
         programs: [{
           programId: "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
-          instructions: ["buy", "buy_exact_sol_in", "buy_v2", "buy_exact_quote_in_v2", "sell", "sell_v2"],
           scope: "transaction"
         }]
       },
