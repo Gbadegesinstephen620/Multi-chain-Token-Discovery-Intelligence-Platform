@@ -2254,8 +2254,8 @@ function renderHistoricalPeak(data){
   const price=Number(data.historicalPeakPriceUsd||0);
   const fdv=Number(data.historicalFdvProxy||0);
   const spanHours=Number(data.observedSpanHours||0);
-  const coverage=Number(data.historyCoveragePercent);
-  const density=Number(data.candleDensityPercent);
+  const coverage=data.historyCoveragePercent==null?NaN:Number(data.historyCoveragePercent);
+  const density=data.candleDensityPercent==null?NaN:Number(data.candleDensityPercent);
   const coverageLabel=data.historyCoverageStatus==="broad"?"Broad":data.historyCoverageStatus==="partial"?"Partial":data.historyCoverageStatus==="limited"?"Limited":"Measured returned span";
   const coverageText=Number.isFinite(coverage)
     ? coverage.toFixed(1)+"% of requested "+Number(data.requestedHistoryDays||7)+"-day window"
