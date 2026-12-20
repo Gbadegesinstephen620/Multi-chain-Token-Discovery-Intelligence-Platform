@@ -279,7 +279,7 @@ async function pumpDeveloperProfile(address, apiKey) {
 
 
 const transactionEvidenceCache = new Map();
-async function heliusTransactionEvidence(signature, apiKey) {
+async function heliusTransactionEvidence(signature, apiKey, wallet = null) {
   const response = await fetch(`https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(apiKey)}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -335,17 +335,63 @@ async function heliusTransactionEvidence(signature, apiKey) {
     info: ix.parsed?.info || null,
     accounts: Array.isArray(ix.accounts) ? ix.accounts : null
   }));
+  const feePayer = typeof accountKeys[0] === "string" ? accountKeys[0] : accountKeys[0]?.pubkey || null;
+  let walletActivity = null;
+  if (wallet) {
+    const ownByMint = new Map();
+    const othersByMint = new Map();
+    for (const change of tokenBalanceChanges) {
+      if (!change.mint) continue;
+      if (change.owner === wallet) {
+        const item = ownByMint.get(change.mint) || { before: 0, after: 0 };
+        item.before += change.before;
+        item.after += change.after;
+        ownByMint.set(change.mint, item);
+      } else if (change.owner) {
+        const item = othersByMint.get(change.mint) || { positiveIncrease: 0 };
+        if (change.change > 0) item.positiveIncrease += change.change;
+        othersByMint.set(change.mint, item);
+      }
+    }
+    const assets = [...ownByMint.entries()].map(([mint, item]) => {
+      const change = item.after - item.before;
+      const otherIncrease = othersByMint.get(mint)?.positiveIncrease || 0;
+      const counterpartMatched = change < 0 && otherIncrease >= Math.abs(change) * 0.9;
+      let activity = "no_material_change";
+      if (change > 0) activity = "acquired_or_received";
+      else if (change < 0 && item.after === 0) activity = counterpartMatched ? "full_exit_swap_evidence" : "full_balance_outflow";
+      else if (change < 0) activity = counterpartMatched ? "partial_exit_swap_evidence" : "partial_balance_outflow";
+      return {
+        mint,
+        before: item.before,
+        after: item.after,
+        change,
+        percentBalanceReduced: item.before > 0 && change < 0 ? Math.round((Math.abs(change) / item.before) * 10000) / 100 : 0,
+        otherOwnerIncrease: otherIncrease,
+        counterpartMatched,
+        activity
+      };
+    }).filter(item => item.activity !== "no_material_change");
+    walletActivity = {
+      wallet,
+      isFeePayer: feePayer === wallet,
+      isSigner: signers.includes(wallet),
+      assets,
+      note: "Classification uses owner-level pre/post token balances. A matching increase in another owner is swap evidence, not definitive proof of a market sale; transfers and liquidity operations can produce similar balance changes. This single transaction cannot establish developer identity or repeated behaviour."
+    };
+  }
   return {
     status: "parsed",
     signature,
     blockTime: tx.blockTime || null,
     slot: tx.slot || null,
-    feePayer: typeof accountKeys[0] === "string" ? accountKeys[0] : accountKeys[0]?.pubkey || null,
+    feePayer,
     signers,
     failed: Boolean(tx.meta?.err),
     transactionError: tx.meta?.err || null,
     tokenBalanceChanges,
     instructions,
+    walletActivity,
     note: "Signer status alone does not prove developer ownership. Compare the wallet against token balance changes and parsed instruction roles."
   };
 }
@@ -692,13 +738,16 @@ export default {
       if (origin && origin !== SITE_ORIGIN) return new Response(JSON.stringify({ ok: false, error: "Origin not allowed." }), { status: 403, headers: corsHeaders(origin) });
       if (!env.HELIUS_API_KEY) return new Response(JSON.stringify({ ok: false, error: "HELIUS_API_KEY secret is not configured." }), { status: 503, headers: corsHeaders(origin) });
       const signature = (url.searchParams.get("signature") || "").trim();
+      const wallet = (url.searchParams.get("wallet") || "").trim() || null;
       if (!/^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(signature)) return new Response(JSON.stringify({ ok: false, error: "Provide a valid Solana transaction signature." }), { status: 400, headers: corsHeaders(origin) });
+      if (wallet && !validSolanaAddress(wallet)) return new Response(JSON.stringify({ ok: false, error: "Provide a valid Solana wallet address for wallet-level analysis." }), { status: 400, headers: corsHeaders(origin) });
       const now = Date.now();
-      const cached = transactionEvidenceCache.get(signature);
+      const cacheKey = signature + ":" + (wallet || "");
+      const cached = transactionEvidenceCache.get(cacheKey);
       if (cached && now - cached.at < 30 * 60 * 1000) return new Response(JSON.stringify({ ok: true, cached: true, ...cached.data }), { status: 200, headers: corsHeaders(origin) });
       try {
-        const data = await heliusTransactionEvidence(signature, env.HELIUS_API_KEY);
-        transactionEvidenceCache.set(signature, { at: now, data });
+        const data = await heliusTransactionEvidence(signature, env.HELIUS_API_KEY, wallet);
+        transactionEvidenceCache.set(cacheKey, { at: now, data });
         return new Response(JSON.stringify({ ok: true, cached: false, ...data }), { status: 200, headers: corsHeaders(origin) });
       } catch (error) {
         console.error("Helius transaction evidence lookup failed", error && error.message, error && error.upstreamStatus);
