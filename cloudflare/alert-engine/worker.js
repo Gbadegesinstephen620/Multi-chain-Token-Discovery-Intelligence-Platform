@@ -190,13 +190,30 @@ async function pumpDeveloperProfile(address, apiKey) {
       // Event instructions mirror the trade instruction; never count them as a second trade.
       if (name.endsWith("event")) continue;
       const mintAccount = accounts.find(a =>
-        a && /^(mint|base_mint|token_mint)$/i.test(String(a.name || ""))
+        a && /^mint$/i.test(String(a.name || ""))
       );
-      // Prefer the decoded mint account. Some buy instructions expose the quote mint in args.
-      const rawMint = mintAccount?.pubkey || args.base_mint || args.token_mint || args.mint || null;
-      const mint = rawMint === "So11111111111111111111111111111111111111112" ? null : rawMint;
-      if ((name === "create" || name === "create_v2") && role && typeof mint === "string") {
-        launches.push({ mint, instruction: name, blockTime, signature, creatorRole: role.name });
+      // Pump.fun create/create_v2 expose the token creator as a decoded argument.
+      // The "user" account is the transaction payer/signer and is NOT sufficient
+      // by itself to prove creator identity.
+      const creatorAccount = accounts.find(a =>
+        a && /^creator$/i.test(String(a.name || ""))
+      );
+      const creatorArg = typeof args.creator === "string" ? args.creator : null;
+      const verifiedCreator = creatorArg === address
+        ? "decoded_creator_argument"
+        : creatorAccount?.pubkey === address
+          ? "decoded_creator_account"
+          : null;
+      const mint = mintAccount?.pubkey || (typeof args.mint === "string" ? args.mint : null);
+      if ((name === "create" || name === "create_v2") && verifiedCreator && typeof mint === "string") {
+        launches.push({
+          mint,
+          instruction: name,
+          blockTime,
+          signature,
+          creatorRole: verifiedCreator,
+          creatorVerified: true
+        });
       }
       if (/^(buy|buy_|sell|sell_)/.test(name)) {
         const userRole = accounts.find(a =>
