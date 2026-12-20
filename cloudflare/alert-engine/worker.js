@@ -526,6 +526,24 @@ async function heliusWalletBehaviour(address, apiKey) {
     };
   }).sort((a, b) => b.swapEvidenceExitCount - a.swapEvidenceExitCount);
   const tokensWithSwapExits = tokenBehaviour.filter(item => item.swapEvidenceExitCount > 0).length;
+  const totalSwapExitEpisodes = tokenBehaviour.reduce((sum, item) => sum + Number(item.swapExitEpisodeCount || 0), 0);
+  const repeatedAcrossTokens = tokensWithSwapExits >= 2;
+  const repeatedWithinToken = tokenBehaviour.some(item => Number(item.swapExitEpisodeCount || 0) >= 2);
+  const walletExitPattern = {
+    classification: repeatedAcrossTokens
+      ? "swap_exit_activity_across_multiple_tokens"
+      : repeatedWithinToken
+        ? "multiple_separated_exit_episodes_on_one_token"
+        : tokensWithSwapExits === 1
+          ? "single_token_exit_activity_observed"
+          : "no_swap_supported_exit_pattern_observed",
+    tokensWithObservedSwapExits: tokensWithSwapExits,
+    totalSwapExitEpisodes,
+    repeatedAcrossTokens,
+    repeatedWithinToken,
+    developerPatternConfirmed: false,
+    note: repeated activity is a wallet-level observation only. It is not evidence that the wallet is a developer, that the tokens are launches by the same developer, or that any activity is malicious. More history and independent creator-role verification are required."
+  };
   return {
     status: history.paginationToken ? "partial" : "sampled",
     wallet: address,
@@ -534,6 +552,7 @@ async function heliusWalletBehaviour(address, apiKey) {
     transactionEvidenceCount: evidence.length,
     moreHistory: Boolean(history.paginationToken),
     tokensWithObservedSwapExits: tokensWithSwapExits,
+    walletExitPattern,
     tokenBehaviour,
     identity: {
       developerVerified: false,
