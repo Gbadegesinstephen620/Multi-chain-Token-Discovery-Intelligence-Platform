@@ -139,6 +139,74 @@ async function pumpDeveloperActivity(address, apiKey) {
 }
 
 
+const transactionEvidenceCache = new Map();
+async function heliusTransactionEvidence(signature, apiKey) {
+  const response = await fetch(`https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(apiKey)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "scangem-dev-evidence",
+      method: "getTransaction",
+      params: [signature, {
+        encoding: "jsonParsed",
+        commitment: "confirmed",
+        maxSupportedTransactionVersion: 0
+      }]
+    })
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload.error) {
+    const err = new Error("Helius transaction lookup failed");
+    err.upstreamStatus = response.status;
+    throw err;
+  }
+  const tx = payload.result;
+  if (!tx) return { status: "not_found_or_not_confirmed", signature };
+  const message = tx.transaction?.message || {};
+  const accountKeys = Array.isArray(message.accountKeys) ? message.accountKeys : [];
+  const signers = accountKeys.filter(k => k && k.signer).map(k => typeof k === "string" ? k : k.pubkey);
+  const tokenMap = new Map();
+  for (const [side, rows] of [["before", tx.meta?.preTokenBalances || []], ["after", tx.meta?.postTokenBalances || []]]) {
+    for (const row of rows) {
+      const key = `${row.accountIndex}:${row.mint}:${row.owner || ""}`;
+      const item = tokenMap.get(key) || { accountIndex: row.accountIndex, mint: row.mint, owner: row.owner || null, decimals: row.uiTokenAmount?.decimals ?? null, before: 0, after: 0 };
+      item[side] = Number(row.uiTokenAmount?.uiAmountString ?? row.uiTokenAmount?.uiAmount ?? 0);
+      tokenMap.set(key, item);
+    }
+  }
+  const tokenBalanceChanges = [...tokenMap.values()].map(item => ({
+    accountIndex: item.accountIndex,
+    mint: item.mint,
+    owner: item.owner,
+    decimals: item.decimals,
+    before: item.before,
+    after: item.after,
+    change: item.after - item.before
+  }));
+  const instructions = (Array.isArray(message.instructions) ? message.instructions : []).map(ix => ({
+    program: ix.program || null,
+    programId: ix.programId || null,
+    parsedType: ix.parsed?.type || null,
+    info: ix.parsed?.info || null,
+    accounts: Array.isArray(ix.accounts) ? ix.accounts : null
+  }));
+  return {
+    status: "parsed",
+    signature,
+    blockTime: tx.blockTime || null,
+    slot: tx.slot || null,
+    feePayer: typeof accountKeys[0] === "string" ? accountKeys[0] : accountKeys[0]?.pubkey || null,
+    signers,
+    failed: Boolean(tx.meta?.err),
+    transactionError: tx.meta?.err || null,
+    tokenBalanceChanges,
+    instructions,
+    note: "Signer status alone does not prove developer ownership. Compare the wallet against token balance changes and parsed instruction roles."
+  };
+}
+
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
 }
@@ -441,6 +509,30 @@ export default {
         return new Response(JSON.stringify({ok:false,error:"Developer trading history is temporarily unavailable.",upstreamStatus:Number(error && error.upstreamStatus || 0) || null}), {status:502,headers:corsHeaders(origin)});
       }
     }
+
+    if (url.pathname === "/helius-transaction" && request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(request.headers.get("Origin")) });
+    }
+
+    if (request.method === "GET" && url.pathname === "/helius-transaction") {
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== SITE_ORIGIN) return new Response(JSON.stringify({ ok: false, error: "Origin not allowed." }), { status: 403, headers: corsHeaders(origin) });
+      if (!env.HELIUS_API_KEY) return new Response(JSON.stringify({ ok: false, error: "HELIUS_API_KEY secret is not configured." }), { status: 503, headers: corsHeaders(origin) });
+      const signature = (url.searchParams.get("signature") || "").trim();
+      if (!/^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(signature)) return new Response(JSON.stringify({ ok: false, error: "Provide a valid Solana transaction signature." }), { status: 400, headers: corsHeaders(origin) });
+      const now = Date.now();
+      const cached = transactionEvidenceCache.get(signature);
+      if (cached && now - cached.at < 30 * 60 * 1000) return new Response(JSON.stringify({ ok: true, cached: true, ...cached.data }), { status: 200, headers: corsHeaders(origin) });
+      try {
+        const data = await heliusTransactionEvidence(signature, env.HELIUS_API_KEY);
+        transactionEvidenceCache.set(signature, { at: now, data });
+        return new Response(JSON.stringify({ ok: true, cached: false, ...data }), { status: 200, headers: corsHeaders(origin) });
+      } catch (error) {
+        console.error("Helius transaction evidence lookup failed", error && error.message, error && error.upstreamStatus);
+        return new Response(JSON.stringify({ ok: false, error: "Transaction evidence is temporarily unavailable.", upstreamStatus: Number(error && error.upstreamStatus || 0) || null }), { status: 502, headers: corsHeaders(origin) });
+      }
+    }
+
 
     if (request.method === "POST" && url.pathname === "/telegram/webhook") {
       if (!env.SCANGEM_KV || !env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) {
