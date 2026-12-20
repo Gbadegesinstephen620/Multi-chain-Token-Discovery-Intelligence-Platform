@@ -2186,30 +2186,48 @@ function renderCreatorAnalysisResult(data, mint){
     return `<div class="q"><div class="q-top"><span>Creator identity</span><span class="qb warn">Not verified</span></div><p>${esc(roleText)}</p><p>${esc(progress)} ${partial ? "More history remains unscanned, so this result is inconclusive." : "No more history was reported in this scan, but this still does not prove the wallet has no connection to the token."}</p><p>No creator-exit analysis was produced for this token. Do not treat this address as a verified developer wallet or infer selling behaviour from these unverified instructions.</p>${data.historyPageError ? `<p class="note">${esc(data.historyPageError)}</p>` : ""}</div>`;
   }
 
+  const history=data.developerHistoryIntelligence||{};
+  const patternLabels={
+    repeated_early_full_exit_evidence_across_verified_launches:"Repeated early full-exit evidence across verified launches",
+    repeated_early_sell_activity_full_exit_not_confirmed_across_two_launches:"Early sell activity across multiple verified launches; repeated full exits not confirmed",
+    single_early_sell_launch_observed:"One verified launch showed an early first sell",
+    no_repeated_early_sell_pattern_observed:"No repeated early-sell pattern observed in this sample"
+  };
+  const historyCoverage=history.historyCoverage==="partial_recent_history"
+    ? "Partial recent wallet history — older records remain unscanned."
+    : "The returned 300-transaction window or available wallet history was fully scanned.";
   const verifiedLaunches=(data.launches||[]).filter(x=>x && x.creatorVerified===true && x.mint).slice(0,3);
   const historicalPeakCards=verifiedLaunches.length ? `
     <div class="sec" style="margin-top:10px">
-      <h4>Historical price &amp; FDV evidence</h4>
-      <p class="note">Check indexed price history for up to three verified launches. Historical market cap is shown only when supported; an FDV proxy uses current total supply and is not historical circulating market cap.</p>
+      <h4>Previous verified launches</h4>
+      <p class="note">Up to three verified launches are listed from the scanned history. Check each launch's indexed price history separately. The highest observed pool price is not an all-time-high guarantee; FDV uses current supply, not historical circulating supply.</p>
       <div class="qgrid">${verifiedLaunches.map(item=>`
         <div class="q">
-          <div class="q-top"><span>${esc(String(item.mint).slice(0,5)+"…"+String(item.mint).slice(-5))}</span><span class="qb">Verified launch</span></div>
+          <div class="q-top"><span>${esc(String(item.mint).slice(0,5)+"…"+String(item.mint).slice(-5))}</span><span class="qb">Creator verified</span></div>
+          <p class="note">Launch observed: ${creatorTime(item.blockTime)}</p>
           <button class="btn sm" type="button" data-historical-peak data-mint="${esc(item.mint)}">Check historical price high</button>
           <div class="note" data-historical-peak-result="${esc(item.mint)}">Historical price data not checked yet.</div>
         </div>`).join("")}</div>
-    </div>` : "";
+    </div>` : '<p class="note">No previous verified launches were found in the scanned history window.</p>';
 
   const checks=analysis.transactionBalanceEvidence||[];
   const evidence=checks.map(x=>`<div class="q"><div class="q-top"><span>${esc(x.activity==="full_exit_swap_evidence"?"Full exit observed":x.activity==="partial_exit_swap_evidence"?"Partial exit observed":"Other transaction evidence")}</span><span class="qb ${x.activity==="full_exit_swap_evidence"?"bad":"warn"}">${Number(x.percentBalanceReduced||0).toFixed(2)}% balance reduction</span></div><p>${creatorTime(x.blockTime)} · ${x.counterpartMatched?"matching counterparty increase observed":"counterparty not matched"}</p></div>`).join("");
   const full=analysis.fullExitObservedInSample===true;
   const statusNote=data.status==="partial" || data.moreHistory ? "Wallet history is partial; more records may remain." : "The returned wallet-history scan is complete for the records available to this endpoint.";
+  const historySummary=`<div class="sec" style="margin-top:10px"><h4>Developer history intelligence</h4><div class="qgrid">
+    <div class="q"><div class="q-top"><span>Verified launches in sample</span><b class="num">${Number(history.verifiedLaunchCountInSample??data.launchCountInSample??0)}</b></div><p>Only decoded creator-role matches count as verified launches.</p></div>
+    <div class="q"><div class="q-top"><span>Launches with verified sells</span><b class="num">${Number(history.launchesWithVerifiedSells||0)}</b></div><p>${Number(history.launchesWithFirstSellWithin30Minutes||0)} launch(es) had a first verified sell within 30 minutes.</p></div>
+    <div class="q"><div class="q-top"><span>Early-exit pattern</span><span class="qb ${String(history.repeatedEarlyExitPattern||"").startsWith("repeated_")?"bad":"warn"}">${esc(patternLabels[history.repeatedEarlyExitPattern]||"Not enough evidence")}</span></div><p>${Number(history.launchesWithEarlyFullExitEvidence||0)} launch(es) had both an early first sell and sampled full-exit evidence.</p></div>
+  </div><p class="note">${esc(historyCoverage)} Historical peak market cap: unavailable unless supported by a reliable historical circulating-supply source. ${esc(history.historicalPeakMarketCapNote||"No historical market-cap high-water-mark source is connected.")}</p></div>`;
   return `<div class="qgrid">
     <div class="q"><div class="q-top"><span>Creator identity</span><span class="qb good">Verified</span></div><p>Wallet matched the decoded creator role for this token.</p></div>
     <div class="q"><div class="q-top"><span>First verified sell</span><b class="num">${analysis.secondsToFirstSell==null?"Unavailable":analysis.secondsToFirstSell+" sec after launch"}</b></div><p>${creatorTime(analysis.firstSellTime)}</p></div>
     <div class="q"><div class="q-top"><span>Sell activity</span><b class="num">${Number(analysis.uniqueSellTransactionCount||0).toLocaleString()} transactions</b></div><p>${Number(analysis.verifiedSellInstructionCount||0).toLocaleString()} verified sell instructions · ${Number(analysis.sellEpisodes?.length||0)} episode(s) · ${analysis.sellingDurationSeconds==null?"duration unavailable":Math.floor(analysis.sellingDurationSeconds/60)+"m "+(analysis.sellingDurationSeconds%60)+"s"}</p></div>
     <div class="q"><div class="q-top"><span>Sampled balance evidence</span><span class="qb ${full?"bad":"warn"}">${full?"Full exit observed":"No full exit observed in sample"}</span></div><p>${checks.length} transaction(s) inspected. ${full?"A sampled transaction showed a 100% balance reduction with a matching counterparty increase.":"Sampled transactions did not show a confirmed full exit."}</p></div>
   </div>
-  ${historicalPeakCards}\n  <p class="note" style="margin-top:8px">${statusNote} Sell instructions in one episode are not separate independent decisions. A sampled full exit is strong transaction evidence, not proof of a rug or malicious intent.</p>
+  ${historySummary}
+  ${historicalPeakCards}
+  <p class="note" style="margin-top:8px">${statusNote} Sell instructions in one episode are not separate independent decisions. A sampled full exit is transaction-specific evidence, not proof of a rug or malicious intent.</p>
   ${evidence ? '<div class="qgrid" style="margin-top:8px">'+evidence+'</div>' : ""}`;
 }
 
