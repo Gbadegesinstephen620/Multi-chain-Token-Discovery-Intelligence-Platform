@@ -311,6 +311,116 @@ async function pumpDeveloperProfile(address, apiKey) {
 
   const uniqueLaunches = [...new Map(launches.map(item => [item.signature + ":" + item.mint, item])).values()];
   const uniqueTrades = [...new Map(tradeEvents.map(item => [item.signature + ":" + item.side + ":" + item.mint, item])).values()];
+
+  // Join verified creator launches to verified sell instructions for the same mint.
+  // Transaction-level balance checks are deliberately capped to four unique sells
+  // across the profile so a wallet scan cannot fan out into dozens of RPC requests.
+  const developerExitAnalysis = [];
+  for (const launch of uniqueLaunches) {
+    const sells = uniqueTrades
+      .filter(item => item.side === "sell" && item.mint === launch.mint &&
+        item.blockTime && launch.blockTime && item.blockTime >= launch.blockTime)
+      .sort((a, b) => a.blockTime - b.blockTime);
+    const uniqueSellSignatures = [...new Set(sells.map(item => item.signature).filter(Boolean))];
+    const episodes = [];
+    for (const sell of sells) {
+      const last = episodes[episodes.length - 1];
+      if (!last || sell.blockTime - last.endedAt > 120) {
+        episodes.push({
+          startedAt: sell.blockTime,
+          endedAt: sell.blockTime,
+          instructionCount: 1,
+          transactionSignatures: sell.signature ? [sell.signature] : []
+        });
+      } else {
+        last.endedAt = sell.blockTime;
+        last.instructionCount++;
+        if (sell.signature && !last.transactionSignatures.includes(sell.signature)) {
+          last.transactionSignatures.push(sell.signature);
+        }
+      }
+    }
+    const firstSell = sells[0] || null;
+    const lastSell = sells[sells.length - 1] || null;
+    developerExitAnalysis.push({
+      mint: launch.mint,
+      creatorVerified: true,
+      launchSignature: launch.signature,
+      launchTime: launch.blockTime,
+      verifiedSellInstructionCount: sells.length,
+      uniqueSellTransactionCount: uniqueSellSignatures.length,
+      firstSellTime: firstSell?.blockTime || null,
+      secondsToFirstSell: firstSell && launch.blockTime
+        ? Math.max(0, firstSell.blockTime - launch.blockTime)
+        : null,
+      lastSellTime: lastSell?.blockTime || null,
+      sellingDurationSeconds: firstSell && lastSell
+        ? Math.max(0, lastSell.blockTime - firstSell.blockTime)
+        : 0,
+      sellEpisodes: episodes,
+      transactionBalanceEvidence: [],
+      balanceEvidenceStatus: uniqueSellSignatures.length ? "not_checked_sample_pending" : "no_verified_sell_transactions",
+      note: "Sell instructions are counted only when the wallet matches a decoded user/seller role. Instruction count is not the same as independent sell decisions."
+    });
+  }
+
+  const transactionChecks = [];
+  const signaturesToCheck = [...new Set(developerExitAnalysis.flatMap(item => {
+    const sells = uniqueTrades
+      .filter(trade => trade.side === "sell" && trade.mint === item.mint &&
+        trade.blockTime && item.launchTime && trade.blockTime >= item.launchTime)
+      .sort((a, b) => a.blockTime - b.blockTime);
+    const signatures = [...new Set(sells.map(trade => trade.signature).filter(Boolean))];
+    return signatures.length <= 4 ? signatures : [signatures[0], signatures[Math.floor((signatures.length - 1) / 2)], signatures[signatures.length - 1]];
+  }))].slice(0, 4);
+
+  for (let i = 0; i < signaturesToCheck.length; i += 2) {
+    const batch = signaturesToCheck.slice(i, i + 2);
+    const results = await Promise.all(batch.map(signature =>
+      heliusTransactionEvidence(signature, apiKey, address)
+    ));
+    for (const result of results) {
+      if (!result || result.status !== "parsed" || result.failed || !result.walletActivity) continue;
+      const matchingAssets = result.walletActivity.assets.filter(asset =>
+        developerExitAnalysis.some(item => item.mint === asset.mint)
+      );
+      for (const asset of matchingAssets) {
+        transactionChecks.push({
+          signature: result.signature,
+          blockTime: result.blockTime,
+          mint: asset.mint,
+          activity: asset.activity,
+          percentBalanceReduced: asset.percentBalanceReduced,
+          counterpartMatched: asset.counterpartMatched,
+          walletIsSigner: result.walletActivity.isSigner,
+          walletIsFeePayer: result.walletActivity.isFeePayer
+        });
+      }
+    }
+  }
+
+  for (const analysis of developerExitAnalysis) {
+    const checks = transactionChecks.filter(item => item.mint === analysis.mint);
+    analysis.transactionBalanceEvidence = checks;
+    const fullExit = checks.some(item =>
+      item.activity === "full_exit_swap_evidence" && item.counterpartMatched
+    );
+    const partialExit = checks.some(item =>
+      item.activity === "partial_exit_swap_evidence" && item.counterpartMatched
+    );
+    analysis.fullExitObservedInSample = fullExit;
+    analysis.partialSwapExitObservedInSample = partialExit;
+    analysis.balanceEvidenceStatus = fullExit
+      ? "full_exit_swap_evidence_observed"
+      : partialExit
+        ? "partial_swap_exit_evidence_observed"
+        : checks.length
+          ? "transactions_checked_no_matching_swap_exit"
+          : analysis.uniqueSellTransactionCount
+            ? "transaction_checks_unavailable_or_no_wallet_balance_record"
+            : "no_verified_sell_transactions";
+  }
+
   const scanComplete = !moreHistory && !historyPageError;
   return {
     status: scanComplete ? "checked" : "partial",
