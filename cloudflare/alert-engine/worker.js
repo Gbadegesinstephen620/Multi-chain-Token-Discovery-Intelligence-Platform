@@ -509,6 +509,138 @@ async function pumpDeveloperProfile(address, apiKey) {
 const historicalPeakCache = new Map();
 const historicalPeakRate = new Map();
 const historicalPeakCooldown = new Map();
+async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKey) {
+  if (!dexPaprikaApiKey) throw new Error("DEXPAPRIKA_API_KEY is not configured.");
+  const headers = {
+    "accept": "application/json",
+    "authorization": dexPaprikaApiKey
+  };
+  const poolsUrl = new URL("https://api.dexpaprika.com/networks/solana/pools/search");
+  poolsUrl.searchParams.set("token_address", mint);
+  poolsUrl.searchParams.set("limit", "20");
+  poolsUrl.searchParams.set("order_by", "liquidity_usd");
+  poolsUrl.searchParams.set("sort", "desc");
+  const poolsResponse = await fetch(poolsUrl.toString(), { headers });
+  const poolsPayload = await poolsResponse.json().catch(() => ({}));
+  if (!poolsResponse.ok) {
+    const error = new Error("DexPaprika pool lookup failed");
+    error.upstreamStatus = poolsResponse.status;
+    error.provider = "DexPaprika";
+    throw error;
+  }
+  const pools = Array.isArray(poolsPayload.results) ? poolsPayload.results : [];
+  const pool = pools
+    .filter(item => item && (item.id || item.address))
+    .sort((a, b) => Number(b.liquidity_usd || 0) - Number(a.liquidity_usd || 0))[0];
+  if (!pool) {
+    return {
+      status: "unavailable",
+      mint,
+      provider: "DexPaprika",
+      historyWindow: "last_7_days",
+      historicalPeakMarketCapStatus: "unavailable",
+      historicalPeakMarketCap: null,
+      note: "DexPaprika did not return an indexed Solana pool for this token. No historical market-cap or FDV claim is made."
+    };
+  }
+
+  const poolAddress = String(pool.id || pool.address);
+  const candlesUrl = new URL(
+    "https://api.dexpaprika.com/networks/solana/pools/" +
+    encodeURIComponent(poolAddress) + "/ohlcv"
+  );
+  candlesUrl.searchParams.set("start", "-7d");
+  candlesUrl.searchParams.set("interval", "10m");
+  candlesUrl.searchParams.set("limit", "1000");
+  const candlesResponse = await fetch(candlesUrl.toString(), { headers });
+  const candlesPayload = await candlesResponse.json().catch(() => ({}));
+  if (!candlesResponse.ok) {
+    const error = new Error("DexPaprika OHLCV lookup failed");
+    error.upstreamStatus = candlesResponse.status;
+    error.provider = "DexPaprika";
+    throw error;
+  }
+  const rows = Array.isArray(candlesPayload)
+    ? candlesPayload
+    : Array.isArray(candlesPayload.ohlcv)
+      ? candlesPayload.ohlcv
+      : Array.isArray(candlesPayload.data)
+        ? candlesPayload.data
+        : [];
+  const candles = rows.filter(row => {
+    const high = Array.isArray(row) ? Number(row[2]) : Number(row.high);
+    return Number.isFinite(high) && high > 0;
+  });
+  if (!candles.length) {
+    return {
+      status: "unavailable",
+      mint,
+      provider: "DexPaprika",
+      poolAddress,
+      historyWindow: "last_7_days",
+      historicalPeakMarketCapStatus: "unavailable",
+      historicalPeakMarketCap: null,
+      note: "DexPaprika found a pool but returned no usable 10-minute USD candles in its free-tier seven-day history window."
+    };
+  }
+  const getHigh = row => Number(Array.isArray(row) ? row[2] : row.high);
+  const getTime = row => Array.isArray(row) ? row[0] : (row.timestamp || row.time_open);
+  const peak = candles.reduce((best, row) => getHigh(row) > getHigh(best) ? row : best);
+  const timeValue = getTime(peak);
+  const peakTime = typeof timeValue === "number"
+    ? timeValue
+    : Math.floor(Date.parse(timeValue) / 1000);
+  const supplyResponse = await fetch("https://mainnet.helius-rpc.com/?api-key=" + encodeURIComponent(heliusApiKey), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "scangem-historical-supply",
+      method: "getTokenSupply",
+      params: [mint, { commitment: "confirmed" }]
+    })
+  });
+  const supplyPayload = await supplyResponse.json().catch(() => ({}));
+  const supplyValue = supplyPayload.result?.value || null;
+  const currentSupply = supplyValue
+    ? Number(supplyValue.uiAmountString || (Number(supplyValue.amount) / Math.pow(10, Number(supplyValue.decimals || 0))))
+    : null;
+  const peakPriceUsd = getHigh(peak);
+  const fdvProxy = Number.isFinite(currentSupply) && currentSupply > 0
+    ? peakPriceUsd * currentSupply
+    : null;
+  const data = {
+    status: "checked",
+    mint,
+    provider: "DexPaprika",
+    poolAddress,
+    poolLiquidityUsdAtLookup: Number(pool.liquidity_usd || 0) || null,
+    timeframe: "7d",
+    candleInterval: "10m",
+    candleCount: candles.length,
+    historyStart: Math.min(...candles.map(row => {
+      const value = getTime(row);
+      return typeof value === "number" ? value : Math.floor(Date.parse(value) / 1000);
+    }).filter(Number.isFinite)),
+    historyEnd: Math.max(...candles.map(row => {
+      const value = getTime(row);
+      return typeof value === "number" ? value : Math.floor(Date.parse(value) / 1000);
+    }).filter(Number.isFinite)),
+    historicalPeakPriceUsd: peakPriceUsd,
+    historicalPeakPriceTime: Number.isFinite(peakTime) ? peakTime : null,
+    currentTotalSupply: Number.isFinite(currentSupply) ? currentSupply : null,
+    supplySnapshot: "current_onchain_total_supply",
+    historicalPeakMarketCapStatus: "unavailable",
+    historicalPeakMarketCap: null,
+    historicalFdvProxy: fdvProxy,
+    historicalFdvProxyStatus: fdvProxy === null ? "unavailable_supply" : "estimate_using_current_supply",
+    historyCoverage: "free_tier_last_7_days_only",
+    note: "Fallback source: DexPaprika. Peak is the highest high in the returned 10-minute USD candles for the selected pool within the free-tier seven-day window, not an all-time high across all venues. FDV proxy uses current total supply; it is not historical circulating market cap."
+  };
+  historicalPeakCache.set(mint, { at: Date.now(), data });
+  return { ...data, cached: false };
+}
+
 async function historicalTokenPeak(mint, heliusApiKey) {
   const cached = historicalPeakCache.get(mint);
   if (cached && Date.now() - cached.at < 60 * 60 * 1000) return { ...cached.data, cached: true };
@@ -1268,6 +1400,25 @@ export default {
         return new Response(JSON.stringify({ ok: true, ...data }), { status: 200, headers: corsHeaders(origin) });
       } catch (error) {
         console.error("Historical token peak lookup failed", error && error.message, error && error.upstreamStatus);
+        if ((Number(error && error.upstreamStatus) === 429 || Number(error && error.upstreamStatus) >= 500) && env.DEXPAPRIKA_API_KEY) {
+          try {
+            const fallback = await dexPaprikaHistoricalTokenPeak(mint, env.HELIUS_API_KEY, env.DEXPAPRIKA_API_KEY);
+            return new Response(JSON.stringify({ ok: true, ...fallback, fallbackUsed: true, primaryProvider: "GeckoTerminal" }), {
+              status: 200, headers: corsHeaders(origin)
+            });
+          } catch (fallbackError) {
+            console.error("DexPaprika historical fallback failed", fallbackError && fallbackError.message, fallbackError && fallbackError.upstreamStatus);
+            return new Response(JSON.stringify({
+              ok: false,
+              error: "GeckoTerminal is unavailable and DexPaprika fallback could not return historical candles.",
+              primaryProvider: "GeckoTerminal",
+              fallbackProvider: "DexPaprika",
+              upstreamStatus: Number(fallbackError && fallbackError.upstreamStatus || 0) || null,
+              primaryUpstreamStatus: Number(error && error.upstreamStatus || 0) || null,
+              note: "No historical market-cap claim is made when neither provider returns usable data."
+            }), { status: 502, headers: corsHeaders(origin) });
+          }
+        }
         return new Response(JSON.stringify({
           ok: false,
           error: Number(error && error.upstreamStatus) === 429
