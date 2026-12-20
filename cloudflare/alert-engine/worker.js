@@ -623,6 +623,35 @@ export default {
       }
     }
 
+    if (url.pathname === "/helius-developer-profile" && request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(request.headers.get("Origin")) });
+    }
+
+    if (request.method === "GET" && url.pathname === "/helius-developer-profile") {
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== SITE_ORIGIN) return new Response(JSON.stringify({ ok: false, error: "Origin not allowed." }), { status: 403, headers: corsHeaders(origin) });
+      if (!env.HELIUS_API_KEY) return new Response(JSON.stringify({ ok: false, error: "HELIUS_API_KEY secret is not configured." }), { status: 503, headers: corsHeaders(origin) });
+      const address = (url.searchParams.get("address") || "").trim();
+      if (!validSolanaAddress(address)) return new Response(JSON.stringify({ ok: false, error: "Provide a valid Solana wallet address." }), { status: 400, headers: corsHeaders(origin) });
+      const now = Date.now();
+      const cached = developerProfileCache.get(address);
+      if (cached && now - cached.at < 15 * 60 * 1000) return new Response(JSON.stringify({ ok: true, cached: true, ...cached.data }), { status: 200, headers: corsHeaders(origin) });
+      const client = request.headers.get("CF-Connecting-IP") || "unknown";
+      const rate = launchHistoryRate.get(client) || { at: now, count: 0 };
+      if (now - rate.at > 60 * 1000) { rate.at = now; rate.count = 0; }
+      rate.count += 1;
+      launchHistoryRate.set(client, rate);
+      if (rate.count > 8) return new Response(JSON.stringify({ ok: false, error: "Rate limit reached. Try again in a minute." }), { status: 429, headers: corsHeaders(origin) });
+      try {
+        const data = await pumpDeveloperProfile(address, env.HELIUS_API_KEY);
+        developerProfileCache.set(address, { at: now, data });
+        return new Response(JSON.stringify({ ok: true, cached: false, ...data }), { status: 200, headers: corsHeaders(origin) });
+      } catch (error) {
+        console.error("Developer profile history failed", error && error.message, error && error.upstreamStatus);
+        return new Response(JSON.stringify({ ok: false, error: "Developer history is temporarily unavailable.", upstreamStatus: Number(error && error.upstreamStatus || 0) || null }), { status: 502, headers: corsHeaders(origin) });
+      }
+    }
+
     if (url.pathname === "/helius-transaction" && request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders(request.headers.get("Origin")) });
     }
