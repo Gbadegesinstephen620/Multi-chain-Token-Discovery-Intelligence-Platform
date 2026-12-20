@@ -711,6 +711,54 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
     upstreamStatus10m: item.tenMinuteErrorStatus,
     upstreamStatus1h: item.hourlyErrorStatus
   }));
+  const qualifiedCoveragePools = poolResults.map(item => {
+    const ageHours = item.poolAgeHoursAtLookup;
+    const availableHours = ageHours == null ? null : Math.min(168, ageHours);
+    const observedHours = Math.max(
+      Number(item.tenMinuteCoverage?.observedSpanHours || 0),
+      Number(item.hourlyCoverage?.observedSpanHours || 0)
+    );
+    const ageWindowCoveragePercent = availableHours > 0
+      ? Math.min(100, observedHours / availableHours * 100)
+      : null;
+    const densityValues = [item.tenMinuteCoverage?.candleDensityPercent, item.hourlyCoverage?.candleDensityPercent]
+      .filter(value => Number.isFinite(Number(value)));
+    const bestDensityPercent = densityValues.length ? Math.max(...densityValues.map(Number)) : null;
+    const hasMeaningfulSample = item.hourlyCandles.length >= 6 || item.tenMinuteCandles.length >= 12;
+    const qualifies = hasMeaningfulSample && bestDensityPercent != null && bestDensityPercent >= 60;
+    return { poolAddress: item.poolAddress, ageHours, ageWindowCoveragePercent, bestDensityPercent, hasMeaningfulSample, qualifies };
+  });
+  const qualifiedPoolCount = qualifiedCoveragePools.filter(item => item.qualifies).length;
+  const bestAgeCoverage = qualifiedCoveragePools.reduce((best, item) =>
+    item.ageWindowCoveragePercent != null && item.ageWindowCoveragePercent > best
+      ? item.ageWindowCoveragePercent : best, 0);
+  const bestDensity = qualifiedCoveragePools.reduce((best, item) =>
+    item.bestDensityPercent != null && item.bestDensityPercent > best
+      ? item.bestDensityPercent : best, 0);
+  const oldestPoolAgeHours = qualifiedCoveragePools.reduce((best, item) =>
+    item.ageHours != null && item.ageHours > best ? item.ageHours : best, 0);
+  let evidenceGrade = "weak";
+  let evidenceReason = "The returned sample is too small or sparse to support a dependable historical peak.";
+  if (oldestPoolAgeHours >= 72 && qualifiedPoolCount >= 2 && bestAgeCoverage >= 80 && bestDensity >= 75) {
+    evidenceGrade = "strong";
+    evidenceReason = "At least two pools have meaningful candle samples, strong candle density, and broad coverage relative to their available pool age.";
+  } else if (qualifiedPoolCount >= 1 && bestAgeCoverage >= 70 && bestDensity >= 60) {
+    evidenceGrade = "moderate";
+    evidenceReason = "At least one pool has a meaningful, reasonably dense sample covering most of its observed lifetime, but pool age or cross-pool coverage is still limited.";
+  }
+  const evidenceConfidence = {
+    grade: evidenceGrade,
+    label: evidenceGrade.charAt(0).toUpperCase() + evidenceGrade.slice(1),
+    qualifiedPoolCount,
+    poolsChecked: poolResults.length,
+    oldestPoolAgeHours: oldestPoolAgeHours || null,
+    bestPoolAgeWindowCoveragePercent: bestAgeCoverage || null,
+    bestCandleDensityPercent: bestDensity || null,
+    peakReliability: evidenceGrade === "weak" ? "low" : evidenceGrade === "moderate" ? "limited" : "higher",
+    historicalPeakClaimAllowed: false,
+    reason: evidenceReason,
+    limitation: "This is an evidence-quality assessment of returned pool candles, not proof of an all-time high across every venue or of historical circulating market cap."
+  };
   const peakCoverage = peakPool.tenMinuteCoverage || peakPool.hourlyCoverage || {};
   const data = {
     status: "checked", mint, provider: "DexPaprika",
@@ -723,6 +771,7 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
     poolSelection: "up_to_5_highest_liquidity_indexed_pools",
     intervalCrossCheck: ["10m", "1h"],
     poolCoverageDetails,
+    evidenceConfidence,
     timeframe: "7d requested", requestedHistoryDays: 7,
     candleInterval: "10m", candleIntervalSeconds: 600,
     candleCount: peakPool.tenMinuteCandles.length,
