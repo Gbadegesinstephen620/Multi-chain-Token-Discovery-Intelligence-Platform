@@ -1413,11 +1413,14 @@ function tokenDetail(t){
   </div>
   <div class="sec"><h4>Liquidity & trading checks</h4><div class="qgrid">${qi("Liquidity depth", q.liquidity)}${qi("Volume / liquidity (" + ratioText + ")", q.turnover)}${qi("Trading activity", q.activity)}</div></div>
   <div class="sec"><h4>Community</h4><div class="linkrow">${links.length ? links.map(([l,h]) => `<a class="btn sm" href="${safe(h)}" target="_blank" rel="noopener">${esc(l)} ↗</a>`).join("") : `<span class="note" style="margin:0">No social links from the data source.</span>`}</div></div>
-  <div class="sec"><h4>Contract checks</h4><div class="linkrow">${checks.map(([l,h]) => `<a class="btn sm" href="${safe(h)}" target="_blank" rel="noopener">${esc(l)} ↗</a>`).join("")}</div>${checks.length ? "" : `<p class="note">No explorer shortcut set up for this chain yet.</p>`}</div>`;
+  <div class="sec"><h4>Contract checks</h4><div class="linkrow">${checks.map(([l,h]) => `<a class="btn sm" href="${safe(h)}" target="_blank" rel="noopener">${esc(l)} ↗</a>`).join("")}</div>${checks.length ? "" : `<p class="note">No explorer shortcut set up for this chain yet.</p>`}</div>
+  ${creatorAnalysisBlock(t._scangemDep, t.address, t.chain)}`;
 }
 function syncStar(t){ const on = watchlist.has(t.key); $("dtStar").textContent = on ? "★ Saved" : "☆ Save"; $("dtStar").classList.toggle("primary", on); }
 function openToken(key){
   const t = rows.find(r => r.key === key); if (!t) return;
+  const relatedPick = picks.find(p => p.key === key && p.dep?.wallet);
+  t._scangemDep = relatedPick?.dep || deepCache.get(key)?.res?.dep || null;
   detailKey = key;
   $("tTitle").textContent = (t.symbol || t.name) + " analysis";
   unmountChart();
@@ -2155,6 +2158,65 @@ async function goplus(chain, addr){
 /* ---------- Helius Pump.fun deployer history ---------- */
 const HELIUS_HISTORY_URL = "https://scangem-alert-engine.gbadegesinstephen620.workers.dev/helius-pump-history";
 const heliusHistoryCache = new Map();
+
+const HELIUS_CREATOR_PROFILE_URL = "https://scangem-alert-engine.gbadegesinstephen620.workers.dev/helius-developer-profile";
+const creatorProfileCache = new Map();
+const creatorProfilePending = new Set();
+function creatorAnalysisBlock(dep, mint, chain){
+  if (chain !== "solana" || !dep?.wallet) return "";
+  return `<div class="sec creator-analysis"><h4>Verified creator exit analysis</h4>
+    <p class="note">On-demand Helius scan of up to 300 recent wallet transactions. It may use up to 30 Helius credits. Results are limited to verified Pump.fun creator records.</p>
+    <button class="btn sm" type="button" data-creator-analysis data-wallet="${esc(dep.wallet)}" data-mint="${esc(mint)}">Analyse creator exits</button>
+    <div class="creator-analysis-result" data-creator-result="${esc(mint)}"><p class="note">Not analysed yet. This does not affect the Degen score.</p></div>
+  </div>`;
+}
+function creatorTime(ts){
+  return ts ? new Date(Number(ts)*1000).toLocaleString() : "Unavailable";
+}
+function renderCreatorAnalysisResult(data, mint){
+  if (!data) return '<p class="note">No analysis data returned.</p>';
+  const analysis=(data.developerExitAnalysis||[]).find(x=>x.mint===mint && x.creatorVerified===true);
+  if (!analysis){
+    const partial=data.status==="partial" || data.moreHistory;
+    return `<p class="note">${partial ? "History scan is incomplete." : "No verified creator launch for this exact token was found in the scanned records."} This is not proof the wallet never launched tokens or that it is not connected to this token.</p>`;
+  }
+  const checks=analysis.transactionBalanceEvidence||[];
+  const evidence=checks.map(x=>`<div class="q"><div class="q-top"><span>${esc(x.activity==="full_exit_swap_evidence"?"Full exit observed":x.activity==="partial_exit_swap_evidence"?"Partial exit observed":"Other transaction evidence")}</span><span class="qb ${x.activity==="full_exit_swap_evidence"?"bad":"warn"}">${Number(x.percentBalanceReduced||0).toFixed(2)}% balance reduction</span></div><p>${creatorTime(x.blockTime)} · ${x.counterpartMatched?"matching counterparty increase observed":"counterparty not matched"}</p></div>`).join("");
+  const full=analysis.fullExitObservedInSample===true;
+  const statusNote=data.status==="partial" || data.moreHistory ? "Wallet history is partial; more records may remain." : "The returned wallet-history scan is complete for the records available to this endpoint.";
+  return `<div class="qgrid">
+    <div class="q"><div class="q-top"><span>Creator identity</span><span class="qb good">Verified</span></div><p>Wallet matched the decoded creator role for this token.</p></div>
+    <div class="q"><div class="q-top"><span>First verified sell</span><b class="num">${analysis.secondsToFirstSell==null?"Unavailable":analysis.secondsToFirstSell+" sec after launch"}</b></div><p>${creatorTime(analysis.firstSellTime)}</p></div>
+    <div class="q"><div class="q-top"><span>Sell activity</span><b class="num">${Number(analysis.uniqueSellTransactionCount||0).toLocaleString()} transactions</b></div><p>${Number(analysis.verifiedSellInstructionCount||0).toLocaleString()} verified sell instructions · ${Number(analysis.sellEpisodes?.length||0)} episode(s) · ${analysis.sellingDurationSeconds==null?"duration unavailable":Math.floor(analysis.sellingDurationSeconds/60)+"m "+(analysis.sellingDurationSeconds%60)+"s"}</p></div>
+    <div class="q"><div class="q-top"><span>Sampled balance evidence</span><span class="qb ${full?"bad":"warn"}">${full?"Full exit observed":"No full exit observed in sample"}</span></div><p>${checks.length} transaction(s) inspected. ${full?"A sampled transaction showed a 100% balance reduction with a matching counterparty increase.":"Sampled transactions did not show a confirmed full exit."}</p></div>
+  </div>
+  <p class="note" style="margin-top:8px">${statusNote} Sell instructions in one episode are not separate independent decisions. A sampled full exit is strong transaction evidence, not proof of a rug or malicious intent.</p>
+  ${evidence ? '<div class="qgrid" style="margin-top:8px">'+evidence+'</div>' : ""}`;
+}
+async function runCreatorAnalysis(button){
+  const wallet=button.dataset.wallet, mint=button.dataset.mint;
+  if (!wallet || !mint) return;
+  const key=wallet+":"+mint, resultEl=button.parentElement.querySelector("[data-creator-result]");
+  if (!resultEl) return;
+  if (creatorProfileCache.has(key)){resultEl.innerHTML=renderCreatorAnalysisResult(creatorProfileCache.get(key),mint);return;}
+  if (creatorProfilePending.has(key)) return;
+  creatorProfilePending.add(key); button.disabled=true; button.textContent="Analysing creator…";
+  resultEl.innerHTML='<p class="note">Checking verified creator launches and sampling sell transactions. Please wait…</p>';
+  try{
+    const response=await fetch(HELIUS_CREATOR_PROFILE_URL+"?address="+encodeURIComponent(wallet));
+    const data=await response.json().catch(()=>({}));
+    if(!response.ok || !data.ok) throw new Error(data.error||"Helius creator analysis unavailable");
+    creatorProfileCache.set(key,data);
+    resultEl.innerHTML=renderCreatorAnalysisResult(data,mint);
+    button.textContent="Refresh creator analysis";
+  }catch(error){
+    resultEl.innerHTML='<p class="note">Analysis unavailable: '+esc(error.message||"Request failed")+'. Try again later.</p>';
+    button.textContent="Retry creator analysis";
+  }finally{
+    creatorProfilePending.delete(key);button.disabled=false;
+  }
+}
+
 async function heliusPumpHistory(wallet){
   const cached = heliusHistoryCache.get(wallet);
   if (cached && Date.now() - cached.at < 15 * 60 * 1000) return cached.data;
@@ -2510,6 +2572,7 @@ function pickCard(p){
     </div>
     ${p.base?.earlyRetention ? `<div class="dim" style="font-size:11px;margin:5px 0 8px"><b>Early Buyer Retention:</b> ${p.base.earlyRetention.status === "checked" ? `${p.base.earlyRetention.retained}/${p.base.earlyRetention.checked} sampled early buyers still holding` : "Insufficient on-chain data"} <span class="dim">· sampled history, not insider proof</span></div>` : ""}
     ${depBlock(p.dep)}
+    ${creatorAnalysisBlock(p.dep, p.address, p.chain)}
     <ul class="why">${p.why.slice(0, 9).map(([c, m]) => `<li class="${c}">${esc(m)}</li>`).join("")}</ul>
     <div class="pick-actions">
       <button class="btn primary sm" type="button" data-gate="${esc(p.key)}">${p.copied ? "Copy CA again" : "Copy CA"}</button>
@@ -2565,6 +2628,7 @@ function degenBoot(){
   $("dgOff").addEventListener("click", () => degenOn ? stopDegen() : openDrawer("degenIntro"));
   $("dgTest").addEventListener("click", async () => { await askPermission(); notify("Test alert", "Notifications are working. You'll hear this sound for picks and sell alerts.", "info", "test"); });
   document.addEventListener("click", e => {
+    const creator = e.target.closest("[data-creator-analysis]"); if (creator) return runCreatorAnalysis(creator);
     const g = e.target.closest("[data-gate]"); if (g) return openGate(g.dataset.gate);
     if (e.target.closest("[data-gate-close]")) return closeGate();
     if (e.target.closest("#gateGo")) return confirmGate();
