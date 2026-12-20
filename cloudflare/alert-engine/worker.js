@@ -84,7 +84,8 @@ async function pumpDeveloperActivity(address, apiKey) {
       match: {
         programs: [{
           programId: "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
-          instructions: ["buy", "buy_exact_sol_in", "buy_v2", "buy_exact_quote_in_v2", "sell", "sell_v2"]
+          instructions: ["buy", "buy_exact_sol_in", "buy_v2", "buy_exact_quote_in_v2", "sell", "sell_v2"],
+          scope: "transaction"
         }]
       },
       limit: 100,
@@ -101,7 +102,9 @@ async function pumpDeveloperActivity(address, apiKey) {
   const trades = [];
   for (const row of rows) {
     const parsed = row.parsed || {};
-    const instructions = Array.isArray(parsed.instructions) ? parsed.instructions : [];
+    const instructions = Array.isArray(row.instructions)
+      ? row.instructions
+      : (Array.isArray(parsed.instructions) ? parsed.instructions : []);
     for (const ix of instructions) {
       const program = String(ix.programName || "").toLowerCase();
       const name = String(ix.instructionName || "").toLowerCase();
