@@ -2232,7 +2232,11 @@ async function runHistoricalPeak(button){
     resultEl.innerHTML=renderHistoricalPeak(data);
     button.textContent="Refresh historical data";
   }catch(error){
-    resultEl.textContent="Historical data unavailable: "+(error.message||"Request failed")+". No market-cap claim is made.";
+    const retrySeconds=Number(error.retryAfterSeconds||0);
+    resultEl.textContent=(retrySeconds>0
+      ? "GeckoTerminal is rate-limiting requests. Try again in about "+retrySeconds+" seconds. "
+      : "Historical data unavailable: "+(error.message||"Request failed")+". ")
+      +"No historical market-cap claim is made.";
     button.textContent="Retry historical data";
   }finally{
     button.disabled=false;
