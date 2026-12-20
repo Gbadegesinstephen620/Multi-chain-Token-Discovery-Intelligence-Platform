@@ -480,6 +480,7 @@ async function pumpDeveloperProfile(address, apiKey) {
     historyPageError,
     launches: uniqueLaunches,
     launchCountInSample: uniqueLaunches.length,
+    developerHistoryIntelligence,
     developerExitAnalysis,
     transactionBalanceChecksPerformed: signaturesToCheck.length,
     transactionBalanceChecks: transactionChecks,
