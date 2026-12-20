@@ -189,9 +189,14 @@ async function pumpDeveloperProfile(address, apiKey) {
       if (role) walletRoleMatched++;
       // Event instructions mirror the trade instruction; never count them as a second trade.
       if (name.endsWith("event")) continue;
-      const mintAccount = accounts.find(a =>
-        a && /^mint$/i.test(String(a.name || ""))
+      const wrappedSolMint = "So11111111111111111111111111111111111111112";
+      const namedMintAccounts = accounts.filter(a =>
+        a && /^(mint|base_mint|quote_mint|token_mint)$/i.test(String(a.name || "")) &&
+        typeof a.pubkey === "string"
       );
+      // PumpSwap commonly represents the traded token as either base_mint
+      // or quote_mint. Select the non-wSOL side rather than assuming base_mint.
+      const mintAccount = namedMintAccounts.find(a => a.pubkey !== wrappedSolMint) || null;
       // Pump.fun create/create_v2 expose the token creator as a decoded argument.
       // The "user" account is the transaction payer/signer and is NOT sufficient
       // by itself to prove creator identity.
@@ -204,7 +209,9 @@ async function pumpDeveloperProfile(address, apiKey) {
         : creatorAccount?.pubkey === address
           ? "decoded_creator_account"
           : null;
-      const mint = mintAccount?.pubkey || (typeof args.mint === "string" ? args.mint : null);
+      const argMintCandidates = [args.mint, args.base_mint, args.quote_mint, args.token_mint]
+        .filter(value => typeof value === "string" && value !== wrappedSolMint);
+      const mint = mintAccount?.pubkey || argMintCandidates[0] || null;
       if ((name === "create" || name === "create_v2") && verifiedCreator && typeof mint === "string") {
         launches.push({
           mint,
