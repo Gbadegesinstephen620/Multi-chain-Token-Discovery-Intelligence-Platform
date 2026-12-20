@@ -397,6 +397,111 @@ async function heliusTransactionEvidence(signature, apiKey, wallet = null) {
 }
 
 
+const walletBehaviourCache = new Map();
+async function heliusWalletBehaviour(address, apiKey) {
+  const historyResponse = await fetch(`https://mainnet.helius-rpc.com/v1/parsed-events/transaction-history?api-key=${encodeURIComponent(apiKey)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      address,
+      limit: 100,
+      sortOrder: "desc",
+      commitment: "confirmed",
+      status: "succeeded",
+      tokenAccounts: "balanceChanged"
+    })
+  });
+  const history = await historyResponse.json().catch(() => ({}));
+  if (!historyResponse.ok || history.error) {
+    const err = new Error("Wallet behaviour history request failed");
+    err.upstreamStatus = historyResponse.status;
+    throw err;
+  }
+  const rows = Array.isArray(history.data) ? history.data : [];
+  const signatures = [...new Set(rows.map(row => row.signature).filter(Boolean))].slice(0, 12);
+  const evidence = [];
+  // Keep the number of individual transaction lookups deliberately small to protect free-tier usage.
+  for (let i = 0; i < signatures.length; i += 3) {
+    const batch = signatures.slice(i, i + 3);
+    const results = await Promise.all(batch.map(signature => heliusTransactionEvidence(signature, apiKey, address)));
+    for (const result of results) {
+      if (result && result.status === "parsed" && !result.failed && result.walletActivity) {
+        evidence.push({
+          signature: result.signature,
+          blockTime: result.blockTime,
+          assets: result.walletActivity.assets
+        });
+      }
+    }
+  }
+  const byMint = new Map();
+  for (const tx of evidence) {
+    for (const asset of tx.assets) {
+      const item = byMint.get(asset.mint) || { mint: asset.mint, events: [] };
+      if (asset.activity === "acquired_or_received") {
+        item.events.push({ type: "inflow_observed", blockTime: tx.blockTime, signature: tx.signature, amount: asset.change });
+      } else if (asset.activity === "partial_exit_swap_evidence" || asset.activity === "full_exit_swap_evidence") {
+        item.events.push({
+          type: asset.activity,
+          blockTime: tx.blockTime,
+          signature: tx.signature,
+          amount: Math.abs(asset.change),
+          percentBalanceReduced: asset.percentBalanceReduced
+        });
+      } else if (asset.activity === "partial_balance_outflow" || asset.activity === "full_balance_outflow") {
+        item.events.push({
+          type: "outflow_unconfirmed",
+          blockTime: tx.blockTime,
+          signature: tx.signature,
+          amount: Math.abs(asset.change),
+          percentBalanceReduced: asset.percentBalanceReduced
+        });
+      }
+      byMint.set(asset.mint, item);
+    }
+  }
+  const tokenBehaviour = [...byMint.values()].map(item => {
+    item.events.sort((a, b) => Number(a.blockTime || 0) - Number(b.blockTime || 0));
+    const inflows = item.events.filter(event => event.type === "inflow_observed" && event.blockTime);
+    const exits = item.events.filter(event => event.type === "partial_exit_swap_evidence" || event.type === "full_exit_swap_evidence");
+    const firstInflow = inflows[0] || null;
+    const firstExitAfterInflow = firstInflow
+      ? exits.find(event => event.blockTime && event.blockTime >= firstInflow.blockTime) || null
+      : null;
+    const holdingSeconds = firstInflow && firstExitAfterInflow
+      ? firstExitAfterInflow.blockTime - firstInflow.blockTime
+      : null;
+    return {
+      mint: item.mint,
+      observedInflowCount: inflows.length,
+      swapEvidenceExitCount: exits.length,
+      confirmedSwapExitCount: exits.filter(event => event.type === "full_exit_swap_evidence").length,
+      partialSwapExitCount: exits.filter(event => event.type === "partial_exit_swap_evidence").length,
+      firstObservedInflowAt: firstInflow ? firstInflow.blockTime : null,
+      firstObservedExitAfterInflowAt: firstExitAfterInflow ? firstExitAfterInflow.blockTime : null,
+      observedHoldingSeconds: holdingSeconds,
+      events: item.events
+    };
+  }).sort((a, b) => b.swapEvidenceExitCount - a.swapEvidenceExitCount);
+  const tokensWithSwapExits = tokenBehaviour.filter(item => item.swapEvidenceExitCount > 0).length;
+  return {
+    status: history.paginationToken ? "partial" : "sampled",
+    wallet: address,
+    historyRowsAvailable: rows.length,
+    transactionLookupsAttempted: signatures.length,
+    transactionEvidenceCount: evidence.length,
+    moreHistory: Boolean(history.paginationToken),
+    tokensWithObservedSwapExits: tokensWithSwapExits,
+    tokenBehaviour,
+    identity: {
+      developerVerified: false,
+      note: "This endpoint analyses wallet activity only. It does not establish that the wallet created or controls any token."
+    },
+    note: "A maximum of 12 recent transactions were inspected to limit API usage. Positive balance changes are labelled inflows, not proven buys. Exit counts require a matching increase in another token holder's balance. Holding duration is only an observed window when both an inflow and later exit appear in this sample; missing earlier history can hide the true entry."
+  };
+}
+
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
 }
@@ -726,6 +831,29 @@ export default {
       } catch (error) {
         console.error("Developer profile history failed", error && error.message, error && error.upstreamStatus);
         return new Response(JSON.stringify({ ok: false, error: "Developer history is temporarily unavailable.", upstreamStatus: Number(error && error.upstreamStatus || 0) || null }), { status: 502, headers: corsHeaders(origin) });
+      }
+    }
+
+    if (url.pathname === "/helius-wallet-behaviour" && request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(request.headers.get("Origin")) });
+    }
+
+    if (request.method === "GET" && url.pathname === "/helius-wallet-behaviour") {
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== SITE_ORIGIN) return new Response(JSON.stringify({ ok: false, error: "Origin not allowed." }), { status: 403, headers: corsHeaders(origin) });
+      if (!env.HELIUS_API_KEY) return new Response(JSON.stringify({ ok: false, error: "HELIUS_API_KEY secret is not configured." }), { status: 503, headers: corsHeaders(origin) });
+      const address = (url.searchParams.get("address") || "").trim();
+      if (!validSolanaAddress(address)) return new Response(JSON.stringify({ ok: false, error: "Provide a valid Solana wallet address." }), { status: 400, headers: corsHeaders(origin) });
+      const now = Date.now();
+      const cached = walletBehaviourCache.get(address);
+      if (cached && now - cached.at < 15 * 60 * 1000) return new Response(JSON.stringify({ ok: true, cached: true, ...cached.data }), { status: 200, headers: corsHeaders(origin) });
+      try {
+        const data = await heliusWalletBehaviour(address, env.HELIUS_API_KEY);
+        walletBehaviourCache.set(address, { at: now, data });
+        return new Response(JSON.stringify({ ok: true, cached: false, ...data }), { status: 200, headers: corsHeaders(origin) });
+      } catch (error) {
+        console.error("Helius wallet behaviour analysis failed", error && error.message, error && error.upstreamStatus);
+        return new Response(JSON.stringify({ ok: false, error: "Wallet behaviour analysis is temporarily unavailable.", upstreamStatus: Number(error && error.upstreamStatus || 0) || null }), { status: 502, headers: corsHeaders(origin) });
       }
     }
 
