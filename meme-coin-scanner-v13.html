@@ -2164,10 +2164,10 @@ const creatorProfileCache = new Map();
 const creatorProfilePending = new Set();
 function creatorAnalysisBlock(dep, mint, chain){
   if (chain !== "solana" || !dep?.wallet) return "";
-  return `<div class="sec creator-analysis"><h4>Verified creator exit analysis</h4>
-    <p class="note">On-demand Helius scan of up to 300 recent wallet transactions. It may use up to 30 Helius credits. Results are limited to verified Pump.fun creator records.</p>
-    <button class="btn sm" type="button" data-creator-analysis data-wallet="${esc(dep.wallet)}" data-mint="${esc(mint)}">Analyse creator exits</button>
-    <div class="creator-analysis-result" data-creator-result="${esc(mint)}"><p class="note">Not analysed yet. This does not affect the Degen score.</p></div>
+  return `<div class="sec creator-analysis"><h4>Creator identity &amp; exit analysis</h4>
+    <p class="note">This address is reported by RugCheck; SCANGEM has not independently verified it as this token's creator. On-demand Helius verification scans up to 300 recent wallet transactions and may use up to 30 Helius credits. Exit findings appear only if the wallet matches the decoded creator role for this exact token.</p>
+    <button class="btn sm" type="button" data-creator-analysis data-wallet="${esc(dep.wallet)}" data-mint="${esc(mint)}">Verify creator &amp; analyse exits</button>
+    <div class="creator-analysis-result" data-creator-result="${esc(mint)}"><p class="note">Creator identity not yet verified. This does not affect the Degen score.</p></div>
   </div>`;
 }
 function creatorTime(ts){
@@ -2178,7 +2178,10 @@ function renderCreatorAnalysisResult(data, mint){
   const analysis=(data.developerExitAnalysis||[]).find(x=>x.mint===mint && x.creatorVerified===true);
   if (!analysis){
     const partial=data.status==="partial" || data.moreHistory;
-    return `<p class="note">${partial ? "History scan is incomplete." : "No verified creator launch for this exact token was found in the scanned records."} This is not proof the wallet never launched tokens or that it is not connected to this token.</p>`;
+    const roles=[...new Set((data.unverifiedTradeSamples||[]).flatMap(x=>(x.walletAccountMatches||[]).map(a=>a.name)).filter(Boolean))];
+    const roleText=roles.length ? "The address appeared only in unverified account roles: "+roles.join(", ")+". These roles do not establish creator identity." : "No decoded creator-role match was found in the returned records.";
+    const progress=`Scanned ${Number(data.historySampled||0)} of up to ${Number(data.historyLimit||300)} transactions across ${Number(data.historyPagesScanned||0)} page(s).`;
+    return `<div class="q"><div class="q-top"><span>Creator identity</span><span class="qb warn">Not verified</span></div><p>${esc(roleText)}</p><p>${esc(progress)} ${partial ? "More history remains unscanned, so this result is inconclusive." : "No more history was reported in this scan, but this still does not prove the wallet has no connection to the token."}</p><p>No creator-exit analysis was produced for this token. Do not treat this address as a verified developer wallet or infer selling behaviour from these unverified instructions.</p>${data.historyPageError ? `<p class="note">${esc(data.historyPageError)}</p>` : ""}</div>`;
   }
   const checks=analysis.transactionBalanceEvidence||[];
   const evidence=checks.map(x=>`<div class="q"><div class="q-top"><span>${esc(x.activity==="full_exit_swap_evidence"?"Full exit observed":x.activity==="partial_exit_swap_evidence"?"Partial exit observed":"Other transaction evidence")}</span><span class="qb ${x.activity==="full_exit_swap_evidence"?"bad":"warn"}">${Number(x.percentBalanceReduced||0).toFixed(2)}% balance reduction</span></div><p>${creatorTime(x.blockTime)} · ${x.counterpartMatched?"matching counterparty increase observed":"counterparty not matched"}</p></div>`).join("");
@@ -2553,7 +2556,7 @@ function depBlock(d){
   else line = `At least <b class="num">${d.count}</b> other launch${d.count > 1 ? "es" : ""} recorded. Holds <span class="num">${d.holdPct.toFixed(1)}%</span>.${d.best > 0 ? ` Best RugCheck token is at <b class="num">${fmt(d.best)}</b> market cap now.` : ""}`;
   const heliusLine = d.chain === "solana" ? (d.heliusStatus === "checked" || d.heliusStatus === "partial" ? `<div class="dim" style="font-size:11px;margin-top:5px">Helius Pump.fun scan: ${d.heliusCount} matching launches · ${d.heliusScanned} transactions scanned${d.heliusMoreHistory ? " · more history may remain" : ""}. Pump.fun coverage only; other launchpads may not be included.</div>` : `<div class="dim" style="font-size:11px;margin-top:5px">Helius Pump.fun history unavailable${d.heliusError ? " — " + esc(d.heliusError) : ""}; RugCheck records are shown where available.</div>`) : "";
   const link = d.wallet ? (d.chain === "solana" ? `https://solscan.io/account/${encodeURIComponent(d.wallet)}` : (checkLinks(d.chain, d.wallet)[0]?.[1] || "").replace("/token/", "/address/")) : "";
-  return `<div class="dep"><div class="h"><span>Deployer wallet${d.launchpad ? " · " + esc(d.launchpad) : ""}</span>${d.wallet ? `<a href="${safe(link)}" target="_blank" rel="noopener"><code>${esc(shortAddr(d.wallet))}</code> ↗</a>` : ""}</div>${line}${heliusLine}</div>`;
+  return `<div class="dep"><div class="h"><span>${d.chain === "solana" ? "RugCheck-reported creator · not independently verified" : "Deployer wallet"}${d.launchpad ? " · " + esc(d.launchpad) : ""}</span>${d.wallet ? `<a href="${safe(link)}" target="_blank" rel="noopener"><code>${esc(shortAddr(d.wallet))}</code> ↗</a>` : ""}</div>${line}${heliusLine}</div>`;
 }
 function pickCard(p){
   const L = p.last || {}, sincePick = p.pickPrice ? (L.price / p.pickPrice - 1) * 100 : null;
