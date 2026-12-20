@@ -572,11 +572,11 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
     error.provider = "DexPaprika";
     throw error;
   }
-  const pools = Array.isArray(poolsPayload.results) ? poolsPayload.results : [];
-  const pool = pools
+  const pools = (Array.isArray(poolsPayload.results) ? poolsPayload.results : [])
     .filter(item => item && (item.id || item.address))
-    .sort((a, b) => Number(b.liquidity_usd || 0) - Number(a.liquidity_usd || 0))[0];
-  if (!pool) {
+    .sort((a, b) => Number(b.liquidity_usd || 0) - Number(a.liquidity_usd || 0))
+    .slice(0, 5);
+  if (!pools.length) {
     return {
       status: "unavailable",
       mint,
@@ -588,52 +588,80 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
     };
   }
 
-  const poolAddress = String(pool.id || pool.address);
-  const candlesUrl = new URL(
-    "https://api.dexpaprika.com/networks/solana/pools/" +
-    encodeURIComponent(poolAddress) + "/ohlcv"
-  );
-  candlesUrl.searchParams.set("start", "-7d");
-  candlesUrl.searchParams.set("interval", "10m");
-  candlesUrl.searchParams.set("limit", "1000");
-  const candlesResponse = await fetch(candlesUrl.toString(), { headers });
-  const candlesPayload = await candlesResponse.json().catch(() => ({}));
-  if (!candlesResponse.ok) {
-    const error = new Error("DexPaprika OHLCV lookup failed");
-    error.upstreamStatus = candlesResponse.status;
-    error.provider = "DexPaprika";
-    throw error;
+  const readPoolCandles = async pool => {
+    const poolAddress = String(pool.id || pool.address);
+    const candlesUrl = new URL(
+      "https://api.dexpaprika.com/networks/solana/pools/" +
+      encodeURIComponent(poolAddress) + "/ohlcv"
+    );
+    candlesUrl.searchParams.set("start", "-7d");
+    candlesUrl.searchParams.set("interval", "10m");
+    candlesUrl.searchParams.set("limit", "1000");
+    const response = await fetch(candlesUrl.toString(), { headers });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return { pool, poolAddress, errorStatus: response.status, candles: [] };
+    }
+    const rows = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload.ohlcv)
+        ? payload.ohlcv
+        : Array.isArray(payload.data)
+          ? payload.data
+          : [];
+    const getHigh = row => Number(Array.isArray(row) ? row[2] : row.high);
+    const getTime = row => Array.isArray(row) ? row[0] : (row.timestamp || row.time_open);
+    const candles = rows.filter(row => {
+      const high = getHigh(row);
+      return Number.isFinite(high) && high > 0 && getTime(row) != null;
+    });
+    if (!candles.length) return { pool, poolAddress, candles: [] };
+    const peak = candles.reduce((best, row) => getHigh(row) > getHigh(best) ? row : best);
+    const coverage = historicalCoverageMetrics(candles, getTime, 600, 7 * 86400);
+    return {
+      pool,
+      poolAddress,
+      candles,
+      peakPriceUsd: getHigh(peak),
+      peakTimeRaw: getTime(peak),
+      coverage
+    };
+  };
+
+  // Keep upstream concurrency bounded; inspect the five most liquid indexed pools.
+  const poolResults = [];
+  for (let i = 0; i < pools.length; i += 3) {
+    const batch = await Promise.all(pools.slice(i, i + 3).map(readPoolCandles));
+    poolResults.push(...batch);
   }
-  const rows = Array.isArray(candlesPayload)
-    ? candlesPayload
-    : Array.isArray(candlesPayload.ohlcv)
-      ? candlesPayload.ohlcv
-      : Array.isArray(candlesPayload.data)
-        ? candlesPayload.data
-        : [];
-  const candles = rows.filter(row => {
-    const high = Array.isArray(row) ? Number(row[2]) : Number(row.high);
-    return Number.isFinite(high) && high > 0;
-  });
-  if (!candles.length) {
+  const usablePools = poolResults.filter(item => item.candles && item.candles.length);
+  if (!usablePools.length) {
     return {
       status: "unavailable",
       mint,
       provider: "DexPaprika",
-      poolAddress,
+      poolCountFound: pools.length,
+      poolCountChecked: poolResults.length,
+      poolCoverageDetails: poolResults.map(item => ({
+        poolAddress: item.poolAddress,
+        liquidityUsdAtLookup: Number(item.pool && item.pool.liquidity_usd || 0) || null,
+        candleCount: 0,
+        upstreamStatus: item.errorStatus || null
+      })),
       historyWindow: "last_7_days",
       historicalPeakMarketCapStatus: "unavailable",
       historicalPeakMarketCap: null,
-      note: "DexPaprika found a pool but returned no usable 10-minute USD candles in its free-tier seven-day history window."
+      note: "DexPaprika returned no usable 10-minute USD candles for the five most liquid indexed pools checked. No historical market-cap or FDV claim is made."
     };
   }
-  const getHigh = row => Number(Array.isArray(row) ? row[2] : row.high);
-  const getTime = row => Array.isArray(row) ? row[0] : (row.timestamp || row.time_open);
-  const peak = candles.reduce((best, row) => getHigh(row) > getHigh(best) ? row : best);
-  const timeValue = getTime(peak);
-  const peakTime = typeof timeValue === "number"
-    ? timeValue
-    : Math.floor(Date.parse(timeValue) / 1000);
+
+  const peakPool = usablePools.reduce((best, item) =>
+    item.peakPriceUsd > best.peakPriceUsd ? item : best
+  );
+  const peakTime = typeof peakPool.peakTimeRaw === "number"
+    ? (peakPool.peakTimeRaw > 1e12 ? Math.floor(peakPool.peakTimeRaw / 1000) : Math.floor(peakPool.peakTimeRaw))
+    : Math.floor(Date.parse(peakPool.peakTimeRaw) / 1000);
+
   const supplyResponse = await fetch("https://mainnet.helius-rpc.com/?api-key=" + encodeURIComponent(heliusApiKey), {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -649,26 +677,41 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
   const currentSupply = supplyValue
     ? Number(supplyValue.uiAmountString || (Number(supplyValue.amount) / Math.pow(10, Number(supplyValue.decimals || 0))))
     : null;
-  const peakPriceUsd = getHigh(peak);
   const fdvProxy = Number.isFinite(currentSupply) && currentSupply > 0
-    ? peakPriceUsd * currentSupply
+    ? peakPool.peakPriceUsd * currentSupply
     : null;
-  const coverage = historicalCoverageMetrics(candles, getTime, 600, 7 * 86400);
+  const coverage = peakPool.coverage;
+  const poolCoverageDetails = poolResults.map(item => ({
+    poolAddress: item.poolAddress,
+    liquidityUsdAtLookup: Number(item.pool && item.pool.liquidity_usd || 0) || null,
+    candleCount: item.candles ? item.candles.length : 0,
+    historyStart: item.coverage ? item.coverage.historyStart : null,
+    historyEnd: item.coverage ? item.coverage.historyEnd : null,
+    observedSpanHours: item.coverage ? item.coverage.observedSpanHours : null,
+    historyCoveragePercent: item.coverage ? item.coverage.historyCoveragePercent : null,
+    candleDensityPercent: item.coverage ? item.coverage.candleDensityPercent : null,
+    upstreamStatus: item.errorStatus || null
+  }));
   const data = {
     status: "checked",
     mint,
     provider: "DexPaprika",
     fallbackUsed: true,
     primaryProvider: "GeckoTerminal",
-    poolAddress,
-    poolLiquidityUsdAtLookup: Number(pool.liquidity_usd || 0) || null,
+    poolAddress: peakPool.poolAddress,
+    peakSourcePoolLiquidityUsdAtLookup: Number(peakPool.pool.liquidity_usd || 0) || null,
+    poolCountFound: pools.length,
+    poolCountChecked: poolResults.length,
+    poolCountWithCandles: usablePools.length,
+    poolSelection: "up_to_5_highest_liquidity_indexed_pools",
+    poolCoverageDetails,
     timeframe: "7d requested",
     requestedHistoryDays: 7,
     candleInterval: "10m",
     candleIntervalSeconds: 600,
-    candleCount: candles.length,
+    candleCount: peakPool.candles.length,
     ...coverage,
-    historicalPeakPriceUsd: peakPriceUsd,
+    historicalPeakPriceUsd: peakPool.peakPriceUsd,
     historicalPeakPriceTime: Number.isFinite(peakTime) ? peakTime : null,
     currentTotalSupply: Number.isFinite(currentSupply) ? currentSupply : null,
     supplySnapshot: "current_onchain_total_supply",
@@ -677,7 +720,7 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
     historicalFdvProxy: fdvProxy,
     historicalFdvProxyStatus: fdvProxy === null ? "unavailable_supply" : "estimate_using_current_supply",
     historyCoverage: "free_tier_last_7_days_only",
-    note: "Fallback source: DexPaprika. Peak is the highest high in the returned 10-minute USD candles for the selected pool within the free-tier seven-day window, not an all-time high across all venues. FDV proxy uses current total supply; it is not historical circulating market cap."
+    note: "Fallback source: DexPaprika. SCANGEM checked up to five of the most liquid indexed pools and reports the highest observed 10-minute candle high among pools with usable data. This is not an all-venue all-time high; pool coverage details are provided separately. FDV proxy uses current total supply, not historical circulating supply. Missing candles may reflect sparse trading or incomplete provider indexing."
   };
   historicalPeakCache.set(mint, { at: Date.now(), data });
   return { ...data, cached: false };
