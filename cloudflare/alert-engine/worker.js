@@ -222,8 +222,15 @@ async function pumpDeveloperProfile(address, apiKey) {
               mint: typeof mint === "string" ? mint : null,
               blockTime,
               signature,
-              walletAppearsInAccounts: accounts.some(a => a && a.pubkey === address),
-              accountRoles: accounts.map(a => String(a && a.name || "unknown")).slice(0, 24)
+              walletAccountMatches: accounts
+                .filter(a => a && (a.pubkey === address || a.address === address))
+                .map(a => ({ name: String(a.name || "unknown"), pubkey: a.pubkey || null, address: a.address || null })),
+              keyAccounts: accounts
+                .filter(a => a && /(^(user|base_mint|quote_mint|mint|token_mint|pool)$)/i.test(String(a.name || "")))
+                .slice(0, 8)
+                .map(a => ({ name: String(a.name || "unknown"), pubkey: a.pubkey || null, address: a.address || null })),
+              decodedArgKeys: Object.keys(args || {}).slice(0, 30),
+              decodedArgs: Object.fromEntries(Object.entries(args || {}).slice(0, 12))
             });
           }
         }
@@ -266,7 +273,7 @@ async function pumpDeveloperProfile(address, apiKey) {
     walletRoleMatchedInstructions: walletRoleMatched,
     tokenMovements,
     tokenMovementCount: tokenMovements.length,
-    note: "One page of recent parsed wallet history only. Trade counts include only wallet-role-verified buy/sell instructions; mirrored event records and unverified instructions are excluded. A limited diagnostic sample of unverified account-role names is included to improve buy-side parsing. Launch detection still requires a decoded creator role and may miss launches. No Degen score is changed."
+    note: "One page of recent parsed wallet history only. Trade counts include only wallet-role-verified buy/sell instructions; mirrored event records and unverified instructions are excluded. A limited diagnostic sample now exposes only relevant wallet, user, mint and decoded-argument fields for unverified trades to improve buy-side parsing. Launch detection still requires a decoded creator role and may miss launches. No Degen score is changed."
   };
 }
 
