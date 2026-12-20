@@ -609,6 +609,7 @@ async function historicalTokenPeak(mint, heliusApiKey) {
     poolAddress,
     poolCreatedAt: attrs.pool_created_at || null,
     timeframe,
+    candleInterval: timeframe === "minute" ? "5m" : timeframe === "hour" ? "1h" : "1d",
     candleCount: candles.length,
     historyStart: Math.min(...candles.map(row => Number(row[0]))),
     historyEnd: Math.max(...candles.map(row => Number(row[0]))),
