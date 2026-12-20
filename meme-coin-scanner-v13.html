@@ -2248,41 +2248,44 @@ async function runHistoricalPeak(button){
 }
 function renderHistoricalPeak(data){
   if(!data || data.status!=="checked") return '<p class="note">No usable historical pool candles were found. Historical market cap remains unavailable.</p>';
-  const toDate=ts=>ts ? new Date(Number(ts)*1000).toLocaleString() : "Unavailable";
-  const peakDate=toDate(data.historicalPeakPriceTime);
-  const startDate=toDate(data.historyStart), endDate=toDate(data.historyEnd);
+  const toDate=ts=>ts!=null && Number.isFinite(Number(ts)) ? new Date(Number(ts)*1000).toLocaleString() : "Unavailable";
   const price=Number(data.historicalPeakPriceUsd||0);
   const fdv=Number(data.historicalFdvProxy||0);
-  const spanHours=Number(data.observedSpanHours||0);
-  const coverage=data.historyCoveragePercent==null?NaN:Number(data.historyCoveragePercent);
-  const density=data.candleDensityPercent==null?NaN:Number(data.candleDensityPercent);
-  const coverageLabel=data.historyCoverageStatus==="broad"?"Broad":data.historyCoverageStatus==="partial"?"Partial":data.historyCoverageStatus==="limited"?"Limited":"Measured returned span";
   const evidence=data.evidenceConfidence||null;
   const evidenceGrade=evidence&&["strong","moderate","weak"].includes(evidence.grade)?evidence.grade:"weak";
   const evidenceLabel=evidence?(evidence.label||evidenceGrade):"Not assessed";
   const lifetimeCoverage=evidence&&evidence.bestPoolLifetimeCoveragePercent!=null?Number(evidence.bestPoolLifetimeCoveragePercent):NaN;
   const sevenDayCoverage=evidence&&evidence.bestPoolSevenDayCoveragePercent!=null?Number(evidence.bestPoolSevenDayCoveragePercent):NaN;
-  const coverageText=Number.isFinite(coverage)
-    ? coverage.toFixed(1)+"% of requested "+Number(data.requestedHistoryDays||7)+"-day window"
-    : (spanHours>0?spanHours.toFixed(1)+" hours of returned history":"Returned time span unavailable");
+  const sourceInterval=data.peakSourceInterval||data.candleInterval||"Unavailable";
+  const sourceStart=data.peakSourceHistoryStart??data.historyStart;
+  const sourceEnd=data.peakSourceHistoryEnd??data.historyEnd;
+  const sourceSpan=data.peakSourceObservedSpanHours??data.observedSpanHours;
+  const sourceCount=data.peakSourceCandleCount??data.candleCount;
+  const sourceExpected=data.peakSourceExpectedCandlesInObservedSpan??data.expectedCandlesInObservedSpan;
+  const sourceDensity=data.peakSourceCandleDensityPercent??data.candleDensityPercent;
+  const sourceCoverage=data.peakSourceSevenDayCoveragePercent??data.historyCoveragePercent;
+  const sourceStatus=data.peakSourceCoverageStatus??data.historyCoverageStatus??"unavailable";
+  const coverageLabel=sourceStatus==="broad"?"Broad":sourceStatus==="partial"?"Partial":sourceStatus==="limited"?"Limited":"Measured returned span";
+  const coverageText=sourceCoverage==null
+    ? (sourceSpan!=null?Number(sourceSpan).toFixed(1)+" hours of returned history":"Returned time span unavailable")
+    : Number(sourceCoverage).toFixed(1)+"% of requested "+Number(data.requestedHistoryDays||7)+"-day window";
+  const poolRows=Array.isArray(data.poolCoverageDetails)?data.poolCoverageDetails:[];
   return `<div class="note" style="margin-top:8px">
     <p><b>Highest observed pool price:</b> ${price>0?"$"+price.toPrecision(6):"Unavailable"}</p>
     <p><b>Historical evidence confidence:</b> ${esc(evidenceLabel)} · ${evidence?Number(evidence.qualifiedPoolCount||0)+" of "+Number(evidence.poolsChecked||0)+" pools qualified":"assessment unavailable"}</p>
-    <p><b>Peak reliability:</b> ${esc(evidence?evidence.peakReliability||"unavailable":"unavailable")} — ${esc(evidence?evidence.reason||"": "No confidence assessment was returned.")}</p>
+    <p><b>Peak reliability:</b> ${esc(evidence?evidence.peakReliability||"unavailable":"unavailable")} — ${esc(evidence?evidence.reason||"":"No confidence assessment was returned.")}</p>
     <p><b>Best qualifying pool lifetime coverage:</b> ${Number.isFinite(lifetimeCoverage)?lifetimeCoverage.toFixed(1)+"% of expected candles since pool creation":"Unavailable"}.</p>
     <p><b>Best qualifying pool seven-day coverage:</b> ${Number.isFinite(sevenDayCoverage)?sevenDayCoverage.toFixed(1)+"% of the requested seven-day window":"Unavailable"}.</p>
-    <p><b>Candle density:</b> Measures returned candles inside the observed span; it is not the same as lifetime or seven-day coverage.</p>
-    <p><b>Historical peak warning:</b> This is the highest observed price in the returned data, not a verified all-time high. SCANGEM does not claim an all-time high from this sample.</p>
-    <p><b>Peak candle time:</b> ${esc(peakDate)}</p>
+    <p><b>Historical peak warning:</b> This is the highest observed price in returned data, not a verified all-time high across every venue.</p>
+    <p><b>Peak candle time:</b> ${esc(toDate(data.historicalPeakPriceTime))}</p>
     <p><b>Data provider:</b> ${esc(data.provider||"Unknown")} ${data.fallbackUsed?"(fallback source)":""}</p>
-    <p><b>Pool comparison:</b> ${Number(data.poolCountWithCandles||0)} of ${Number(data.poolCountChecked||0)} checked pools returned usable candles. SCANGEM cross-checked 10-minute and hourly intervals.</p>
-    <p><b>Peak source pool:</b> ${esc(data.poolAddress||"Unavailable")} · liquidity at lookup: ${data.peakSourcePoolLiquidityUsdAtLookup?esc(fmt(data.peakSourcePoolLiquidityUsdAtLookup)):"Unavailable"} · interval: ${esc(data.peakSourceInterval||"Unavailable")}</p>
-    ${Array.isArray(data.poolCoverageDetails)&&data.poolCoverageDetails.length?'<p><b>Pool age and activity:</b></p><ul>'+data.poolCoverageDetails.map(p=>'<li>'+esc(String(p.poolAddress||"Unknown pool"))+' — created '+(p.poolCreatedAt?esc(new Date(p.poolCreatedAt).toLocaleString()):"date unavailable")+'; age '+(p.poolAgeHoursAtLookup==null?"unavailable":Number(p.poolAgeHoursAtLookup).toFixed(1)+"h")+'; 10m candles '+Number(p.candleCount10m||0)+'; 1h candles '+Number(p.candleCount1h||0)+'; 10m seven-day coverage '+(p.historyCoveragePercent10m==null?"unavailable":Number(p.historyCoveragePercent10m).toFixed(1)+"%")+'; 1h seven-day coverage '+(p.historyCoveragePercent1h==null?"unavailable":Number(p.historyCoveragePercent1h).toFixed(1)+"%")+'; 10m lifetime coverage '+(p.poolLifetimeCoveragePercent10m==null?"unavailable":Number(p.poolLifetimeCoveragePercent10m).toFixed(1)+"%")+'; 1h lifetime coverage '+(p.poolLifetimeCoveragePercent1h==null?"unavailable":Number(p.poolLifetimeCoveragePercent1h).toFixed(1)+"%")+'</li>').join("")+'</ul>':""}
-    <p><b>Returned history:</b> ${esc(startDate)} → ${esc(endDate)} · ${spanHours>0?spanHours.toFixed(1)+" hours": "span unavailable"}</p>
-    <p><b>Coverage:</b> ${esc(coverageLabel)} — ${esc(coverageText)}.</p>
-    <p><b>Candle density:</b> ${Number.isFinite(density)?density.toFixed(1)+"%":"Unavailable"} · ${Number(data.candleCount||0)} candles returned; ${Number(data.expectedCandlesInObservedSpan||0)} expected across the observed span.</p>
+    <p><b>Peak source:</b> ${esc(data.poolAddress||"Unavailable")} · ${esc(sourceInterval)} candles · liquidity at lookup: ${data.peakSourcePoolLiquidityUsdAtLookup?esc(fmt(data.peakSourcePoolLiquidityUsdAtLookup)):"Unavailable"}.</p>
+    <p><b>Peak-source interval evidence:</b> ${esc(toDate(sourceStart))} → ${esc(toDate(sourceEnd))} · ${sourceSpan==null?"span unavailable":Number(sourceSpan).toFixed(1)+" hours"} · ${sourceCount==null?"candle count unavailable":Number(sourceCount)+" candles"}.</p>
+    <p><b>Peak-source coverage:</b> ${esc(coverageLabel)} — ${esc(coverageText)} · density ${sourceDensity==null?"unavailable":Number(sourceDensity).toFixed(1)+"%"} (${sourceExpected==null?"expected count unavailable":Number(sourceExpected)+" expected candles across observed span"}).</p>
+    <p><b>Pool comparison:</b> ${Number(data.poolCountWithCandles||0)} of ${Number(data.poolCountChecked||0)} checked pools returned usable candles. Both 10-minute and hourly intervals were compared where available.</p>
+    ${poolRows.length?'<p><b>Pool-by-pool evidence:</b></p><ul>'+poolRows.map(p=>'<li>'+esc(String(p.poolAddress||"Unknown pool"))+' — age '+(p.poolAgeHoursAtLookup==null?"unavailable":Number(p.poolAgeHoursAtLookup).toFixed(1)+"h")+'; 10m: '+Number(p.candleCount10m||0)+' candles, '+(p.historyCoveragePercent10m==null?"7d coverage unavailable":Number(p.historyCoveragePercent10m).toFixed(1)+"% 7d coverage")+', '+(p.poolLifetimeCoveragePercent10m==null?"lifetime unavailable":Number(p.poolLifetimeCoveragePercent10m).toFixed(1)+"% lifetime")+'; 1h: '+Number(p.candleCount1h||0)+' candles, '+(p.historyCoveragePercent1h==null?"7d coverage unavailable":Number(p.historyCoveragePercent1h).toFixed(1)+"% 7d coverage")+', '+(p.poolLifetimeCoveragePercent1h==null?"lifetime unavailable":Number(p.poolLifetimeCoveragePercent1h).toFixed(1)+"% lifetime")+'</li>').join("")+'</ul>':""}
     <p><b>Historical market cap:</b> Unavailable — no historical circulating-supply record.</p>
-    <p><b>FDV proxy:</b> ${fdv>0?esc(fmt(fdv)):"Unavailable"} ${fdv>0?"(historical price × current total supply; estimate only)":""}</p>
+    <p><b>FDV proxy:</b> ${fdv>0?esc(fmt(fdv)):"Unavailable"} ${fdv>0?"(observed historical price × current total supply; estimate only)":""}</p>
     <p>${esc(data.note||"")}</p>
   </div>`;
 }
