@@ -542,7 +542,7 @@ async function heliusWalletBehaviour(address, apiKey) {
     repeatedAcrossTokens,
     repeatedWithinToken,
     developerPatternConfirmed: false,
-    note: repeated activity is a wallet-level observation only. It is not evidence that the wallet is a developer, that the tokens are launches by the same developer, or that any activity is malicious. More history and independent creator-role verification are required."
+    note: "Repeated activity is a wallet-level observation only. It is not evidence that the wallet is a developer, that the tokens are launches by the same developer, or that any activity is malicious. More history and independent creator-role verification are required."
   };
   return {
     status: history.paginationToken ? "partial" : "sampled",
