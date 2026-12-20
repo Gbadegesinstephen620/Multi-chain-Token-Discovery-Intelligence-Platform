@@ -2245,7 +2245,7 @@ function renderHistoricalPeak(data){
   const fdv=Number(data.historicalFdvProxy||0);
   return `<div class="note" style="margin-top:8px">
     <p><b>Highest observed pool price:</b> ${price>0?"$"+price.toPrecision(6):"Unavailable"}</p>
-    <p><b>Candle time:</b> ${esc(peakDate)} · ${Number(data.candleCount||0)} candles · ${esc(data.timeframe||"")} timeframe</p>
+    <p><b>Candle time:</b> ${esc(peakDate)} · ${Number(data.candleCount||0)} candles · ${esc(data.candleInterval||data.timeframe||"")} candles</p>
     <p><b>Historical market cap:</b> Unavailable — no historical circulating-supply record.</p>
     <p><b>FDV proxy:</b> ${fdv>0?esc(fmt(fdv)):"Unavailable"} ${fdv>0?"(historical price × current total supply)":""}</p>
     <p>Provider: GeckoTerminal. ${esc(data.note||"")}</p>
