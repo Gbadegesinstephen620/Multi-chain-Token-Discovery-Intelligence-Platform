@@ -509,6 +509,50 @@ async function pumpDeveloperProfile(address, apiKey) {
 const historicalPeakCache = new Map();
 const historicalPeakRate = new Map();
 const historicalPeakCooldown = new Map();
+
+function historicalCoverageMetrics(candles, getTime, intervalSeconds, requestedWindowSeconds = null) {
+  const timestamps = candles.map(row => {
+    const raw = getTime(row);
+    if (typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "" && Number.isFinite(Number(raw)))) {
+      const value = Number(raw);
+      return value > 1e12 ? Math.floor(value / 1000) : Math.floor(value);
+    }
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+  }).filter(value => Number.isFinite(value)).sort((a, b) => a - b);
+  const unique = [...new Set(timestamps)];
+  const historyStart = unique.length ? unique[0] : null;
+  const historyEnd = unique.length ? unique[unique.length - 1] : null;
+  const observedSpanSeconds = historyStart !== null && historyEnd !== null
+    ? Math.max(0, historyEnd - historyStart) + intervalSeconds
+    : null;
+  const expectedCandlesInObservedSpan = observedSpanSeconds !== null && intervalSeconds > 0
+    ? Math.max(1, Math.floor(Math.max(0, historyEnd - historyStart) / intervalSeconds) + 1)
+    : null;
+  const candleDensityPercent = expectedCandlesInObservedSpan
+    ? Math.min(100, Math.round(unique.length / expectedCandlesInObservedSpan * 1000) / 10)
+    : null;
+  const historyCoveragePercent = requestedWindowSeconds && observedSpanSeconds !== null
+    ? Math.min(100, Math.round(observedSpanSeconds / requestedWindowSeconds * 1000) / 10)
+    : null;
+  const historyCoverageStatus = historyCoveragePercent === null
+    ? "observed_span_only"
+    : historyCoveragePercent >= 80
+      ? "broad"
+      : historyCoveragePercent >= 30
+        ? "partial"
+        : "limited";
+  return {
+    historyStart,
+    historyEnd,
+    observedSpanSeconds,
+    observedSpanHours: observedSpanSeconds === null ? null : Math.round(observedSpanSeconds / 360) / 10,
+    expectedCandlesInObservedSpan,
+    candleDensityPercent,
+    historyCoveragePercent,
+    historyCoverageStatus
+  };
+}
 async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKey) {
   if (!dexPaprikaApiKey) throw new Error("DEXPAPRIKA_API_KEY is not configured.");
   const headers = {
@@ -609,23 +653,19 @@ async function dexPaprikaHistoricalTokenPeak(mint, heliusApiKey, dexPaprikaApiKe
   const fdvProxy = Number.isFinite(currentSupply) && currentSupply > 0
     ? peakPriceUsd * currentSupply
     : null;
+  const coverage = historicalCoverageMetrics(candles, getTime, 600, 7 * 86400);
   const data = {
     status: "checked",
     mint,
     provider: "DexPaprika",
     poolAddress,
     poolLiquidityUsdAtLookup: Number(pool.liquidity_usd || 0) || null,
-    timeframe: "7d",
+    timeframe: "7d requested",
+    requestedHistoryDays: 7,
     candleInterval: "10m",
+    candleIntervalSeconds: 600,
     candleCount: candles.length,
-    historyStart: Math.min(...candles.map(row => {
-      const value = getTime(row);
-      return typeof value === "number" ? value : Math.floor(Date.parse(value) / 1000);
-    }).filter(Number.isFinite)),
-    historyEnd: Math.max(...candles.map(row => {
-      const value = getTime(row);
-      return typeof value === "number" ? value : Math.floor(Date.parse(value) / 1000);
-    }).filter(Number.isFinite)),
+    ...coverage,
     historicalPeakPriceUsd: peakPriceUsd,
     historicalPeakPriceTime: Number.isFinite(peakTime) ? peakTime : null,
     currentTotalSupply: Number.isFinite(currentSupply) ? currentSupply : null,
@@ -737,6 +777,8 @@ async function historicalTokenPeak(mint, heliusApiKey) {
   const peak = candles.reduce((best, row) =>
     Number(row[2]) > Number(best[2]) ? row : best
   );
+  const candleIntervalSeconds = timeframe === "minute" ? 300 : timeframe === "hour" ? 3600 : 86400;
+  const coverage = historicalCoverageMetrics(candles, row => row[0], candleIntervalSeconds);
   const supplyResponse = await fetch("https://mainnet.helius-rpc.com/?api-key=" + encodeURIComponent(heliusApiKey), {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -764,9 +806,9 @@ async function historicalTokenPeak(mint, heliusApiKey) {
     poolCreatedAt: attrs.pool_created_at || null,
     timeframe,
     candleInterval: timeframe === "minute" ? "5m" : timeframe === "hour" ? "1h" : "1d",
+    candleIntervalSeconds,
     candleCount: candles.length,
-    historyStart: Math.min(...candles.map(row => Number(row[0]))),
-    historyEnd: Math.max(...candles.map(row => Number(row[0]))),
+    ...coverage,
     historicalPeakPriceUsd: peakPriceUsd,
     historicalPeakPriceTime: Number(peak[0]),
     currentTotalSupply: Number.isFinite(currentSupply) ? currentSupply : null,
