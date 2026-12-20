@@ -197,6 +197,9 @@ async function pumpDeveloperProfile(address, apiKey) {
   let walletRoleMatched = 0;
   let unverifiedTradeInstructionCount = 0;
   const unverifiedTradeSamples = [];
+  const addressRoleCounts = {};
+  const verifiedTradeRoles = new Set(["user", "buyer", "seller", "authority", "owner"]);
+  const verifiedCreatorRoles = new Set(["creator"]);
 
   for (const row of rows) {
     const parsed = row.parsed || {};
@@ -212,9 +215,17 @@ async function pumpDeveloperProfile(address, apiKey) {
       const name = String(ix.instructionName || "").toLowerCase();
       const args = ix.decoded?.args || {};
       const accounts = Array.isArray(ix.decoded?.accounts) ? ix.decoded.accounts : [];
+      // Record only the supplied address's exact decoded account roles.
+      // Substring matching is unsafe: configuration labels must never be
+      // mistaken for trader/creator roles.
+      for (const account of accounts) {
+        if (!account || account.pubkey !== address) continue;
+        const accountRole = String(account.name || "unknown").trim().toLowerCase();
+        addressRoleCounts[accountRole] = (addressRoleCounts[accountRole] || 0) + 1;
+      }
       const role = accounts.find(a =>
         a && a.pubkey === address &&
-        /(creator|user|authority|owner|payer|signer)/i.test(String(a.name || ""))
+        verifiedCreatorRoles.has(String(a.name || "").trim().toLowerCase())
       );
       if (role) walletRoleMatched++;
       // Event instructions mirror the trade instruction; never count them as a second trade.
@@ -231,7 +242,7 @@ async function pumpDeveloperProfile(address, apiKey) {
       // The "user" account is the transaction payer/signer and is NOT sufficient
       // by itself to prove creator identity.
       const creatorAccount = accounts.find(a =>
-        a && /^creator$/i.test(String(a.name || ""))
+        a && verifiedCreatorRoles.has(String(a.name || "").trim().toLowerCase())
       );
       const creatorArg = typeof args.creator === "string" ? args.creator : null;
       const verifiedCreator = creatorArg === address
@@ -255,7 +266,7 @@ async function pumpDeveloperProfile(address, apiKey) {
       if (/^(buy|buy_|sell|sell_)/.test(name)) {
         const userRole = accounts.find(a =>
           a && a.pubkey === address &&
-          /(user|buyer|seller|authority|owner)/i.test(String(a.name || ""))
+          verifiedTradeRoles.has(String(a.name || "").trim().toLowerCase())
         );
         if (userRole) {
           tradeEvents.push({
@@ -440,6 +451,14 @@ async function pumpDeveloperProfile(address, apiKey) {
     unverifiedTradeInstructionCount,
     unverifiedTradeSamples,
     walletRoleMatchedInstructions: walletRoleMatched,
+    suppliedAddressRoleCounts: addressRoleCounts,
+    suppliedAddressRoleClassification: Object.keys(addressRoleCounts).length === 0
+      ? "no_decoded_account_role_match"
+      : Object.keys(addressRoleCounts).every(role => role === "sharing_config" || role === "global_config")
+        ? "configuration_role_only_observed"
+        : Object.keys(addressRoleCounts).some(role => verifiedCreatorRoles.has(role) || verifiedTradeRoles.has(role))
+          ? "verified_creator_or_trader_role_observed"
+          : "other_decoded_roles_only",
     tokenMovements,
     tokenMovementCount: tokenMovements.length,
     note: "Scans up to three pages (300 transactions) of recent parsed wallet history. Each page is a separate Helius Parsed Events history request. Trade counts include only wallet-role-verified buy/sell instructions; mirrored event records and unverified instructions are excluded. A limited diagnostic sample exposes relevant wallet, user, mint and decoded-argument fields for unverified trades. Launch detection still requires a decoded creator role and may miss launches. If moreHistory is true, older records remain unscanned. No Degen score is changed."
