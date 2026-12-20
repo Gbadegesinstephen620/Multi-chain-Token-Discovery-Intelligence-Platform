@@ -504,6 +504,127 @@ async function pumpDeveloperProfile(address, apiKey) {
 }
 
 
+
+/* ---------- GeckoTerminal historical price high-water mark ---------- */
+const historicalPeakCache = new Map();
+async function historicalTokenPeak(mint, heliusApiKey) {
+  const cached = historicalPeakCache.get(mint);
+  if (cached && Date.now() - cached.at < 60 * 60 * 1000) return { ...cached.data, cached: true };
+
+  const headers = { "accept": "application/json;version=20230203" };
+  const poolsResponse = await fetch(
+    "https://api.geckoterminal.com/api/v2/networks/solana/tokens/" + encodeURIComponent(mint) + "/pools?page=1",
+    { headers }
+  );
+  const poolsPayload = await poolsResponse.json().catch(() => ({}));
+  if (!poolsResponse.ok) {
+    const error = new Error("Historical pool lookup unavailable");
+    error.upstreamStatus = poolsResponse.status;
+    throw error;
+  }
+  const pools = Array.isArray(poolsPayload.data) ? poolsPayload.data : [];
+  const matchingPools = pools.filter(pool => {
+    const attrs = pool.attributes || {};
+    const base = String(pool.relationships?.base_token?.data?.id || "").replace(/^solana_/, "");
+    const quote = String(pool.relationships?.quote_token?.data?.id || "").replace(/^solana_/, "");
+    return base === mint || quote === mint || String(attrs.address || pool.id || "").length > 0;
+  });
+  const pool = matchingPools.sort((a, b) =>
+    Number(b.attributes?.reserve_in_usd || 0) - Number(a.attributes?.reserve_in_usd || 0)
+  )[0];
+  if (!pool) {
+    return {
+      status: "unavailable",
+      mint,
+      provider: "GeckoTerminal",
+      historicalPeakMarketCapStatus: "unavailable",
+      historicalPeakMarketCap: null,
+      note: "No indexed liquidity pool was found for this token. No historical market-cap or FDV claim is made."
+    };
+  }
+
+  const attrs = pool.attributes || {};
+  const poolAddress = attrs.address || String(pool.id || "").split("_").slice(1).join("_");
+  if (!poolAddress) throw new Error("Pool address missing from historical data response");
+  const createdAt = attrs.pool_created_at ? Date.parse(attrs.pool_created_at) / 1000 : 0;
+  const ageSeconds = createdAt ? Math.max(0, Date.now() / 1000 - createdAt) : 0;
+  const timeframe = ageSeconds > 45 * 86400 ? "day" : ageSeconds > 86400 ? "hour" : "minute";
+  const ohlcvUrl = new URL(
+    "https://api.geckoterminal.com/api/v2/networks/solana/pools/" +
+    encodeURIComponent(poolAddress) + "/ohlcv/" + timeframe
+  );
+  ohlcvUrl.searchParams.set("aggregate", "1");
+  ohlcvUrl.searchParams.set("limit", "1000");
+  ohlcvUrl.searchParams.set("currency", "usd");
+  ohlcvUrl.searchParams.set("token", mint);
+  const candlesResponse = await fetch(ohlcvUrl.toString(), { headers });
+  const candlesPayload = await candlesResponse.json().catch(() => ({}));
+  if (!candlesResponse.ok) {
+    const error = new Error("Historical candle lookup unavailable");
+    error.upstreamStatus = candlesResponse.status;
+    throw error;
+  }
+  const candleRows = candlesPayload.data?.attributes?.ohlcv_list;
+  const candles = Array.isArray(candleRows) ? candleRows.filter(row =>
+    Array.isArray(row) && row.length >= 6 && Number.isFinite(Number(row[2])) && Number(row[2]) > 0
+  ) : [];
+  if (!candles.length) {
+    return {
+      status: "unavailable",
+      mint,
+      provider: "GeckoTerminal",
+      poolAddress,
+      historicalPeakMarketCapStatus: "unavailable",
+      historicalPeakMarketCap: null,
+      note: "The pool was found, but no usable historical USD candles were returned."
+    };
+  }
+  const peak = candles.reduce((best, row) =>
+    Number(row[2]) > Number(best[2]) ? row : best
+  );
+  const supplyResponse = await fetch("https://mainnet.helius-rpc.com/?api-key=" + encodeURIComponent(heliusApiKey), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: "scangem-historical-supply",
+      method: "getTokenSupply",
+      params: [mint, { commitment: "confirmed" }]
+    })
+  });
+  const supplyPayload = await supplyResponse.json().catch(() => ({}));
+  const supplyValue = supplyPayload.result?.value || null;
+  const currentSupply = supplyValue
+    ? Number(supplyValue.uiAmountString || (Number(supplyValue.amount) / Math.pow(10, Number(supplyValue.decimals || 0))))
+    : null;
+  const peakPriceUsd = Number(peak[2]);
+  const fdvProxy = Number.isFinite(currentSupply) && currentSupply > 0
+    ? peakPriceUsd * currentSupply
+    : null;
+  const data = {
+    status: "checked",
+    mint,
+    provider: "GeckoTerminal",
+    poolAddress,
+    poolCreatedAt: attrs.pool_created_at || null,
+    timeframe,
+    candleCount: candles.length,
+    historyStart: Math.min(...candles.map(row => Number(row[0]))),
+    historyEnd: Math.max(...candles.map(row => Number(row[0]))),
+    historicalPeakPriceUsd: peakPriceUsd,
+    historicalPeakPriceTime: Number(peak[0]),
+    currentTotalSupply: Number.isFinite(currentSupply) ? currentSupply : null,
+    supplySnapshot: "current_onchain_total_supply",
+    historicalPeakMarketCapStatus: "unavailable",
+    historicalPeakMarketCap: null,
+    historicalFdvProxy: fdvProxy,
+    historicalFdvProxyStatus: fdvProxy === null ? "unavailable_supply" : "estimate_using_current_supply",
+    note: "Historical peak is the highest high in the returned GeckoTerminal USD candles for the selected pool, not a guaranteed all-time high across every venue. FDV proxy multiplies that historical price by current total supply; it is not historical circulating market cap and may differ if supply changed."
+  };
+  historicalPeakCache.set(mint, { at: Date.now(), data });
+  return { ...data, cached: false };
+}
+
 const transactionEvidenceCache = new Map();
 async function heliusTransactionEvidence(signature, apiKey, wallet = null) {
   const response = await fetch(`https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(apiKey)}`, {
@@ -1089,6 +1210,31 @@ export default {
       } catch (error) {
         console.error("Pump.fun developer activity scan failed",error && error.message,error && error.upstreamStatus);
         return new Response(JSON.stringify({ok:false,error:"Developer trading history is temporarily unavailable.",upstreamStatus:Number(error && error.upstreamStatus || 0) || null}), {status:502,headers:corsHeaders(origin)});
+      }
+    }
+
+
+    if (url.pathname === "/historical-token-peak" && request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders(request.headers.get("Origin")) });
+    }
+
+    if (request.method === "GET" && url.pathname === "/historical-token-peak") {
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== SITE_ORIGIN) return new Response(JSON.stringify({ ok: false, error: "Origin not allowed." }), { status: 403, headers: corsHeaders(origin) });
+      if (!env.HELIUS_API_KEY) return new Response(JSON.stringify({ ok: false, error: "HELIUS_API_KEY secret is not configured." }), { status: 503, headers: corsHeaders(origin) });
+      const mint = (url.searchParams.get("mint") || "").trim();
+      if (!validSolanaAddress(mint)) return new Response(JSON.stringify({ ok: false, error: "Provide a valid Solana token mint." }), { status: 400, headers: corsHeaders(origin) });
+      try {
+        const data = await historicalTokenPeak(mint, env.HELIUS_API_KEY);
+        return new Response(JSON.stringify({ ok: true, ...data }), { status: 200, headers: corsHeaders(origin) });
+      } catch (error) {
+        console.error("Historical token peak lookup failed", error && error.message, error && error.upstreamStatus);
+        return new Response(JSON.stringify({
+          ok: false,
+          error: "Historical token price data is temporarily unavailable.",
+          upstreamStatus: Number(error && error.upstreamStatus || 0) || null,
+          note: "No historical market-cap claim is made when the data provider is unavailable."
+        }), { status: 502, headers: corsHeaders(origin) });
       }
     }
 
