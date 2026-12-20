@@ -165,6 +165,7 @@ async function pumpDeveloperProfile(address, apiKey) {
   const tradeEvents = [];
   const tokenMovements = [];
   let walletRoleMatched = 0;
+  let unverifiedTradeInstructionCount = 0;
 
   for (const row of rows) {
     const parsed = row.parsed || {};
@@ -185,10 +186,14 @@ async function pumpDeveloperProfile(address, apiKey) {
         /(creator|user|authority|owner|payer|signer)/i.test(String(a.name || ""))
       );
       if (role) walletRoleMatched++;
+      // Event instructions mirror the trade instruction; never count them as a second trade.
+      if (name.endsWith("event")) continue;
       const mintAccount = accounts.find(a =>
         a && /^(mint|base_mint|token_mint)$/i.test(String(a.name || ""))
       );
-      const mint = args.mint || args.base_mint || args.token_mint || mintAccount?.pubkey || null;
+      // Prefer the decoded mint account. Some buy instructions expose the quote mint in args.
+      const rawMint = mintAccount?.pubkey || args.base_mint || args.token_mint || args.mint || null;
+      const mint = rawMint === "So11111111111111111111111111111111111111112" ? null : rawMint;
       if ((name === "create" || name === "create_v2") && role && typeof mint === "string") {
         launches.push({ mint, instruction: name, blockTime, signature, creatorRole: role.name });
       }
@@ -197,15 +202,19 @@ async function pumpDeveloperProfile(address, apiKey) {
           a && a.pubkey === address &&
           /(user|buyer|seller|authority|owner)/i.test(String(a.name || ""))
         );
-        tradeEvents.push({
-          side: name.startsWith("buy") ? "buy" : "sell",
-          instruction: name,
-          mint: typeof mint === "string" ? mint : null,
-          blockTime,
-          signature,
-          walletRole: userRole?.name || null,
-          walletRoleVerified: Boolean(userRole)
-        });
+        if (userRole) {
+          tradeEvents.push({
+            side: name.startsWith("buy") ? "buy" : "sell",
+            instruction: name,
+            mint: typeof mint === "string" ? mint : null,
+            blockTime,
+            signature,
+            walletRole: userRole.name,
+            walletRoleVerified: true
+          });
+        } else {
+          unverifiedTradeInstructionCount++;
+        }
       }
     }
 
@@ -228,6 +237,7 @@ async function pumpDeveloperProfile(address, apiKey) {
   }
 
   const uniqueLaunches = [...new Map(launches.map(item => [item.signature + ":" + item.mint, item])).values()];
+  const uniqueTrades = [...new Map(tradeEvents.map(item => [item.signature + ":" + item.side + ":" + item.mint, item])).values()];
   const scanComplete = !data.paginationToken;
   return {
     status: scanComplete ? "checked" : "partial",
@@ -237,12 +247,13 @@ async function pumpDeveloperProfile(address, apiKey) {
     moreHistory: Boolean(data.paginationToken),
     launches: uniqueLaunches,
     launchCountInSample: uniqueLaunches.length,
-    pumpTradeInstructions: tradeEvents,
-    tradeInstructionCount: tradeEvents.length,
+    pumpTradeInstructions: uniqueTrades,
+    tradeInstructionCount: uniqueTrades.length,
+    unverifiedTradeInstructionCount,
     walletRoleMatchedInstructions: walletRoleMatched,
     tokenMovements,
     tokenMovementCount: tokenMovements.length,
-    note: "One page of recent parsed wallet history only. Launches count only when a decoded Pump.fun creator/user role matches this wallet. Buy/sell instructions and token transfers are evidence for review, not proof of developer sales or holding duration. No Degen score is changed."
+    note: "One page of recent parsed wallet history only. Trade counts include only wallet-role-verified buy/sell instructions; mirrored event records and unverified instructions are excluded. Launch detection still requires a decoded creator role and may miss launches. No Degen score is changed."
   };
 }
 
