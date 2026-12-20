@@ -166,6 +166,7 @@ async function pumpDeveloperProfile(address, apiKey) {
   const tokenMovements = [];
   let walletRoleMatched = 0;
   let unverifiedTradeInstructionCount = 0;
+  const unverifiedTradeSamples = [];
 
   for (const row of rows) {
     const parsed = row.parsed || {};
@@ -214,6 +215,17 @@ async function pumpDeveloperProfile(address, apiKey) {
           });
         } else {
           unverifiedTradeInstructionCount++;
+          if (unverifiedTradeSamples.length < 20) {
+            unverifiedTradeSamples.push({
+              side: name.startsWith("buy") ? "buy" : "sell",
+              instruction: name,
+              mint: typeof mint === "string" ? mint : null,
+              blockTime,
+              signature,
+              walletAppearsInAccounts: accounts.some(a => a && a.pubkey === address),
+              accountRoles: accounts.map(a => String(a && a.name || "unknown")).slice(0, 24)
+            });
+          }
         }
       }
     }
@@ -250,10 +262,11 @@ async function pumpDeveloperProfile(address, apiKey) {
     pumpTradeInstructions: uniqueTrades,
     tradeInstructionCount: uniqueTrades.length,
     unverifiedTradeInstructionCount,
+    unverifiedTradeSamples,
     walletRoleMatchedInstructions: walletRoleMatched,
     tokenMovements,
     tokenMovementCount: tokenMovements.length,
-    note: "One page of recent parsed wallet history only. Trade counts include only wallet-role-verified buy/sell instructions; mirrored event records and unverified instructions are excluded. Launch detection still requires a decoded creator role and may miss launches. No Degen score is changed."
+    note: "One page of recent parsed wallet history only. Trade counts include only wallet-role-verified buy/sell instructions; mirrored event records and unverified instructions are excluded. A limited diagnostic sample of unverified account-role names is included to improve buy-side parsing. Launch detection still requires a decoded creator role and may miss launches. No Degen score is changed."
   };
 }
 
