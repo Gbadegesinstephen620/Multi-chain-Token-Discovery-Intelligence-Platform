@@ -693,14 +693,13 @@ thead th{background:rgba(16,18,25,.94);-webkit-backdrop-filter:blur(12px);backdr
       <span class="dim" id="dgSub">Scanning all chains for the next pick…</span>
       <div class="spacer"></div>
       <button class="btn sm" id="dgTest" type="button">Test notification</button>
-      <a class="btn sm" href="degen-playbook.html" aria-label="Open Degen Playbook">📖 Degen Playbook</a>
       <button class="btn sm" id="dgOff" type="button">Turn off</button>
     </div>
     <div class="dg-body">
       <div class="picks" id="picks"></div>
       <section id="dgPerformance" class="dg-performance" aria-live="polite"></section>
       <details id="dgFeedBox"><summary class="dim" style="cursor:pointer;font-size:12px">Alert history (<span id="feedCount">0</span>)</summary><div class="feed" id="feed"></div></details>
-      <p class="dg-note"><b>How picks work:</b> every scan, the top movers (fresh, liquid, more buys than sells, with socials) get a deep check. On Solana that's <a href="https://rugcheck.xyz" target="_blank" rel="noopener">RugCheck</a> (mint/freeze authority, LP lock, top holders, insiders, the deployer wallet's past launches). On EVM chains it's <a href="https://gopluslabs.io" target="_blank" rel="noopener">GoPlus</a> (honeypot, taxes, owner powers, holders). A token is only picked if it passes every hard check. Alerts work while this page is open. <b>Not financial advice. A pick is a screen result, not a promise. Do your own research.</b></p>
+      <p class="dg-note"><b>How picks work:</b> Degen now runs two discovery routes: Early Gem Hunter and Momentum Hunter. It reserves candidate slots for both routes, then deep-checks candidates before a card appears. Every pick includes a five-lesson Playbook review: culture &amp; narrative, wallet tracking, trader styles, tools &amp; verification, and capital preservation. These are evidence reviews, not five guaranteed passes; human judgment and unavailable data are labelled. Solana checks use <a href="https://rugcheck.xyz" target="_blank" rel="noopener">RugCheck</a>; supported EVM checks use <a href="https://gopluslabs.io" target="_blank" rel="noopener">GoPlus</a>. A token must still pass the existing hard safety checks. Alerts work while this page is open. <b>Not financial advice. A pick is a screen result, not a promise. Do your own research.</b></p>
     </div>
   </section>
 
@@ -2513,7 +2512,15 @@ async function deepCheck(t){
     {name:"Deployer history", status:deployerChecked ? "checked" : "unavailable"}
   ];
   const verdict = hard.length ? "REJECT" : score >= 80 && confidence >= 80 ? "STRONG CANDIDATE" : score >= PICK_MIN_SCORE ? "WATCH CLOSELY" : "WEAK SETUP";
-  const res = {score, confidence, verdict, coverage, good, warn, bad, hard, dep, base, earlyRetention};
+  // Five Playbook lessons are evidence reviews, not fabricated pass/fail claims.
+  const playbook = [
+    {name:"Culture & narrative",status:(t.hasX || t.socials.telegram || t.socials.website)?"partial":"unavailable",detail:(t.hasX || t.socials.telegram || t.socials.website)?"Social links exist, but narrative quality and genuine community strength still need human review.":"No usable social links found; culture and narrative could not be assessed."},
+    {name:"Wallet tracking",status:dep?.wallet?"partial":"unavailable",detail:dep?.wallet?"A deployer address is available for history checks; creator identity and wallet relationships are not automatically assumed.":"No deployer wallet was available for this review."},
+    {name:"Trader styles",status:(h1 && h1.b+h1.s>0)?"partial":"unavailable",detail:(h1 && h1.b+h1.s>0)?"Buy/sell activity and sampled early-buyer retention provide context; named trader strategies are not copied or treated as verified signals.":"Insufficient trade data to review trading behaviour."},
+    {name:"Tools & verification",status:securityChecked?"checked":"unavailable",detail:securityChecked?`${safetySource} security data was queried; unavailable fields remain visible in the detailed evidence.`:"No supported contract-security provider is available for this chain."},
+    {name:"Preserve capital",status:(t.liq>0 && t.mcap>0)?"partial":"unavailable",detail:(t.liq>0 && t.mcap>0)?`Liquidity ${fmt(t.liq)} and market cap ${fmt(t.mcap)} are available for sizing context; slippage, execution and personal stop-loss remain your responsibility.`:"Liquidity or market-cap data is missing, so entry-risk context is incomplete."}
+  ];
+  const res = {score, confidence, verdict, coverage, good, warn, bad, hard, dep, base, earlyRetention, playbook};
   deepCache.set(t.key, {at:Date.now(), res});
   return res;
 }
@@ -2525,9 +2532,19 @@ async function degenCycle(){
   degenBusy = true; $("dgProg").hidden = false;
   try {
     const picked = new Set(picks.map(p => p.key));
-    const candidates = rows.map(t => ({t, momentum:moverScore(t), early:earlyLaunchScore(t)}))
-      .filter(x => !picked.has(x.t.key) && (x.momentum > 0 || x.early > 0))
-      .sort((a,b) => Math.max(b.momentum,b.early) - Math.max(a.momentum,a.early)).slice(0, 10);
+    const eligible = rows.map(t => ({t, momentum:moverScore(t), early:earlyLaunchScore(t)}))
+      .filter(x => !picked.has(x.t.key) && (x.momentum > 0 || x.early > 0));
+    // Reserve discovery capacity for both routes so momentum candidates cannot crowd out early launches.
+    const byEarly = eligible.filter(x => x.early > 0).sort((a,b) => b.early-a.early);
+    const byMomentum = eligible.filter(x => x.momentum > 0).sort((a,b) => b.momentum-a.momentum);
+    const chosen = new Map();
+    for (const x of byEarly.slice(0,5)) chosen.set(x.t.key,x);
+    for (const x of byMomentum.slice(0,5)) if (!chosen.has(x.t.key)) chosen.set(x.t.key,x);
+    const candidates = [...chosen.values()];
+    if (candidates.length < 10) {
+      const remainder = eligible.slice().sort((a,b) => Math.max(b.momentum,b.early)-Math.max(a.momentum,a.early));
+      for (const x of remainder) { if (!chosen.has(x.t.key)) { chosen.set(x.t.key,x); candidates.push(x); } if (candidates.length >= 10) break; }
+    }
     const earlyCount = candidates.filter(x => x.early > 0).length;
     $("dgSub").textContent = candidates.length
       ? `Deep-checking ${candidates.length} candidates · ${earlyCount} early launches, ${candidates.length-earlyCount} momentum…`
@@ -2557,7 +2574,7 @@ function addPick(t, r){
   const p = {key:t.key, chain:t.chain, address:t.address, symbol:t.symbol, name:t.name, img:t.img, pairAddress:t.pairAddress, url:t.url,
     pickedAt:Date.now(), pickPrice:Number(t.price) || 0, pickMcap:Number(t.mcap) || 0, pickLiq:t.liq, peak:Number(t.price) || 0,
     last:{price:Number(t.price) || 0, liq:t.liq, mcap:t.mcap, m5:t.tx.m5, chg5:t.chg.m5, at:Date.now()},
-    score:r.score, confidence:r.confidence || 0, verdict:r.verdict || "UNRATED", coverage:r.coverage || [], why, dep:r.dep, base:r.base, copied:false, status:"mon", alerts:[], lastAlert:{}};
+    score:r.score, confidence:r.confidence || 0, verdict:r.verdict || "UNRATED", coverage:r.coverage || [], playbook:r.playbook || [], route:t.isEarlyLaunch?"Early Gem Hunter":"Momentum Hunter", why, dep:r.dep, base:r.base, copied:false, status:"mon", alerts:[], lastAlert:{}};
   picks.unshift(p); picks = picks.slice(0, 8);
   perfHistory.unshift({key:t.key,chain:t.chain,address:t.address,symbol:t.symbol,pickedAt:p.pickedAt,pickPrice:p.pickPrice,pickMcap:p.pickMcap,samples:{}}); perfHistory=perfHistory.slice(0,100); savePerf(); renderPerformance();
   const top = r.good.slice(0, 3).join(" · ");
@@ -2679,6 +2696,8 @@ function pickCard(p){
     <div class="pick-top">${tokenCell(t)}${scoreRing(p.score)}</div>
     <div class="pick-status">${status}<span class="dim">Picked ${ago(p.pickedAt)} ago at <span class="num">${fmtPrice(p.pickPrice)}</span></span></div>
     <div class="pick-status"><span class="st ${p.verdict === "STRONG CANDIDATE" ? "mon" : p.verdict === "REJECT" ? "sell" : "off"}">${esc(p.verdict || "LEGACY PICK")}</span><span class="dim">Evidence coverage: <b class="num">${Number(p.confidence || 0)}%</b></span></div>
+    <div class="pick-status"><span class="tag venue">${esc(p.route || "Degen Discovery")}</span><span class="dim">Five-lesson Playbook review</span></div>
+    ${p.playbook && p.playbook.length ? `<details class="playbook-review"><summary class="dim" style="cursor:pointer;font-size:11px;margin:5px 0">View all five lesson reviews</summary><div style="display:grid;gap:7px;margin:8px 0 10px">${p.playbook.map(x=>`<div style="padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2)"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(x.name)}</b><span class="tag">${esc(x.status)}</span></div><div class="dim" style="font-size:11px;margin-top:3px">${esc(x.detail)}</div></div>`).join("")}</div></details>` : ""}
     ${p.coverage && p.coverage.length ? `<div class="dim" style="font-size:11px;margin:4px 0 8px">Checks: ${p.coverage.map(x => esc(x.name) + " — " + (x.status === "checked" ? "checked" : "not available")).join(" · ")}</div>` : ""}
     <div class="pnum">
       <div><span>Now</span><b>${fmtPrice(L.price)}</b></div>
