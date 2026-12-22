@@ -22,12 +22,12 @@ const SITE_URL = process.env.SITE_URL || "https://gbadegesinstephen620.github.io
 const STATE_FILE = "data/degen-bot-state.json";
 const API = "https://api.dexscreener.com";
 const PICK_MIN_SCORE = 65;          // momentum lane (older, proven movers)
-const EARLY_MIN_SCORE = 58;         // early lane (fresh launches: less history, so a slightly lower bar; hard safety rules are unchanged)
+const EARLY_MIN_SCORE = 55;         // early lane (fresh launches: less history, so a slightly lower bar; hard safety rules are unchanged)
 const MIN_MINUTES_BETWEEN_PICKS = 30;
-const MIN_MINUTES_BETWEEN_EARLY = 10;
+const MAX_EARLY_PER_RUN = 6, MAX_MOM_PER_RUN = 2;   // target: 10+ picks per hour even when GitHub delays runs
 const RETRY_MINUTES = 15;           // a token that was only "not strong enough yet" is re-checked after this
-const MAX_ACTIVE = 12;
-const EARLY = {minAgeMin:10, maxAgeH:6, minMcap:8000, maxMcap:Infinity, minLiq:4000, minTrades1h:15, minBuyRatio:.55};
+const MAX_ACTIVE = 40;
+const EARLY = {minAgeMin:5, maxAgeH:8, minMcap:8000, maxMcap:Infinity, minLiq:3000, minTrades1h:10, minBuyRatio:.55};
 const MONITOR_HOURS = 48;
 
 if (!TOKEN) { console.error("TELEGRAM_BOT_TOKEN secret is missing."); process.exit(1); }
@@ -100,6 +100,42 @@ async function handleCommands(state){
   }
 }
 
+/* ---------- GeckoTerminal firehose: thousands of new pools, no key needed ---------- */
+const GT = "https://api.geckoterminal.com/api/v2";
+const GT_CHAIN = {solana:"solana", eth:"ethereum", bsc:"bsc", base:"base", arbitrum:"arbitrum", polygon_pos:"polygon", optimism:"optimism", avax:"avalanche"};
+const GT_JOBS = [["solana","new_pools",6],["solana","trending_pools",1],["bsc","new_pools",3],["base","new_pools",3],["eth","new_pools",2],["arbitrum","new_pools",1],["polygon_pos","new_pools",1],["optimism","new_pools",1],["avax","new_pools",1]];  // 19 calls, under the free 30/min limit
+function gtToPair(net, d, tokens){
+  const a = d.attributes || {}, rel = d.relationships || {};
+  const baseId = rel.base_token?.data?.id || ""; const addr = baseId.slice(net.length + 1);
+  if (!addr) return null;
+  const tk = tokens.get(baseId) || {};
+  const n = (a.name || "").split(" / ");
+  const num = x => x == null ? 0 : Number(x) || 0;
+  const tx = k => a.transactions?.[k] ? {buys:a.transactions[k].buys || 0, sells:a.transactions[k].sells || 0} : undefined;
+  const pc = a.price_change_percentage || {};
+  return {chainId:GT_CHAIN[net], dexId:rel.dex?.data?.id, pairAddress:a.address, url:`https://www.geckoterminal.com/${net}/pools/${a.address}`,
+    baseToken:{address:addr, symbol:tk.symbol || n[0] || "?", name:tk.name || n[0] || "?"}, quoteToken:{symbol:n[1] || ""},
+    priceUsd:a.base_token_price_usd, liquidity:{usd:num(a.reserve_in_usd)}, marketCap:num(a.market_cap_usd), fdv:num(a.fdv_usd),
+    volume:{m5:num(a.volume_usd?.m5), h1:num(a.volume_usd?.h1), h6:num(a.volume_usd?.h6), h24:num(a.volume_usd?.h24)},
+    priceChange:{m5:num(pc.m5), h1:num(pc.h1), h6:num(pc.h6), h24:num(pc.h24)},
+    txns:{m5:tx("m5"), h1:tx("h1"), h6:tx("h6"), h24:tx("h24")}, pairCreatedAt:a.pool_created_at ? Date.parse(a.pool_created_at) : null,
+    info:{imageUrl:tk.image_url || "", websites:[], socials:[]}};
+}
+async function gtPools(){
+  const out = [];
+  const jobs = GT_JOBS.flatMap(([net, kind, pages]) => Array.from({length:pages}, (_, i) => [net, kind, i + 1]));
+  let fails = 0;
+  for (const [net, kind, pg] of jobs) {
+    try {
+      let d; try { d = await getJSON(`${GT}/networks/${net}/${kind}?page=${pg}&include=base_token`, 1); } catch { await sleep(8000); d = await getJSON(`${GT}/networks/${net}/${kind}?page=${pg}&include=base_token`, 1); }
+      const toks = new Map((d.included || []).filter(x => x.type === "token").map(x => [x.id, x.attributes]));
+      for (const x of d.data || []) { const p = gtToPair(net, x, toks); if (p) out.push(p); }
+    } catch { if (++fails >= 4) break; }
+    await sleep(2300);
+  }
+  return out;
+}
+
 /* ---------- Scan ---------- */
 async function scan(){
   const urls = [...FEEDS, ...SEARCH_TERMS.map(q => `/latest/dex/search?q=${q}`)];
@@ -117,6 +153,14 @@ async function scan(){
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 150);
     for (const x of fresh) tokens.set(x.chain + ":" + x.address, {chainId:x.chain, tokenAddress:x.address});
   } catch {}
+  // GeckoTerminal: the newest pools on every chain. Newest ~150 get enriched by DexScreener (socials, real liquidity).
+  let gt = [];
+  try { gt = await gtPools(); } catch (e) { console.log("geckoterminal:", e.message); }
+  console.log("GeckoTerminal pools:", gt.length);
+  pairs.push(...gt);
+  gt.filter(p => p.pairCreatedAt && Date.now() - p.pairCreatedAt < 8 * 3600000 && (p.marketCap || p.fdv || 0) >= 4000)
+    .sort((a, b) => b.pairCreatedAt - a.pairCreatedAt).slice(0, 150)
+    .forEach(p => { const k = p.chainId + ":" + p.baseToken.address; if (!tokens.has(k)) tokens.set(k, {chainId:p.chainId, tokenAddress:p.baseToken.address}); });
   const byChain = {};
   for (const t of tokens.values()) (byChain[t.chainId] ||= []).push(t.tokenAddress);
   for (const c in byChain) for (let i = 0; i < byChain[c].length; i += 30) {
@@ -176,7 +220,7 @@ function moverScore(t){
   // ---- EARLY lane ----
   const ageMin = ageH * 60;
   if (ageMin >= EARLY.minAgeMin && ageH <= EARLY.maxAgeH && mc >= EARLY.minMcap && mc <= EARLY.maxMcap && t.liq >= EARLY.minLiq
-      && (trades1 >= EARLY.minTrades1h || trades5 >= 8) && br1 >= EARLY.minBuyRatio && (t.c5 ?? 0) > -12 && (t.c1 ?? 0) > -25 && mc / t.liq <= 40) {
+      && t.vol1 >= 500 && (trades1 >= EARLY.minTrades1h || trades5 >= 8) && br1 >= EARLY.minBuyRatio && (t.c5 ?? 0) > -12 && (t.c1 ?? 0) > -25 && mc / t.liq <= 40) {
     // skip vertical charts: buying a token that already went 5x in an hour or +60% in 5 min is chasing the top
     if ((t.c1 ?? 0) <= 400 && (t.c5 ?? 0) <= 60) {
       const wash = t.liq > 0 && t.vol1 / t.liq > 25;                       // volume 25x liquidity in 1h smells like wash trading
@@ -277,7 +321,10 @@ async function monitor(state){
   for (const p of live) (byChain[p.chain] ||= []).push(p);
   for (const c in byChain) {
     let pairs = [];
-    try { const d = await getJSON(`${API}/tokens/v1/${c}/${byChain[c].map(p => p.address).join(",")}`); pairs = Array.isArray(d) ? d : d.pairs || []; } catch { continue; }
+    for (let i = 0; i < byChain[c].length; i += 30) {
+      try { const d = await getJSON(`${API}/tokens/v1/${c}/${byChain[c].slice(i, i + 30).map(p => p.address).join(",")}`); pairs.push(...(Array.isArray(d) ? d : d.pairs || [])); } catch {}
+    }
+    if (!pairs.length) continue;
     for (const p of byChain[c]) {
       const pair = pairs.filter(x => (x.baseToken?.address || "").toLowerCase() === p.address.toLowerCase()).sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0))[0];
       if (!pair) continue;
@@ -325,9 +372,6 @@ async function pick(state){
   const active = state.picks.filter(p => p.status !== "done").length;
   if (active >= MAX_ACTIVE) return console.log("Max active picks reached.");
   const now = Date.now();
-  const earlyReady = now - (state.lastEarlyAt || 0) >= MIN_MINUTES_BETWEEN_EARLY * 60000;
-  const momReady = now - (state.lastPickAt || 0) >= MIN_MINUTES_BETWEEN_PICKS * 60000;
-  if (!earlyReady && !momReady) return console.log("Waiting between picks.");
   const rows = await scan();
   SNAPS = state.snaps || {}; recordSnaps(rows); state.snaps = SNAPS;
   state.checked ||= {};                       // key -> {at, final}: final=true means a hard safety fail (never re-check)
@@ -337,25 +381,24 @@ async function pick(state){
   const ok = t => t.chain === "solana" || GOPLUS_CHAIN[t.chain];
   const scored = rows.map(t => ({t, m:moverScore(t)})).filter(x => x.m && !skip(x.t.key) && ok(x.t));
   const pickLane = (lane, n) => scored.filter(x => x.m.lane === lane).sort((a, b) => b.m.score - a.m.score).slice(0, n).map(x => ({t:x.t, lane}));
-  const cands = [...(earlyReady ? pickLane("early", 5) : []), ...(momReady ? pickLane("momentum", 3) : [])];
+  const cands = [...pickLane("early", 18), ...pickLane("momentum", 4)];
   console.log(`Scanned ${rows.length} tokens, ${cands.length} candidates (${cands.filter(c => c.lane === "early").length} early).`);
-  const best = {early:null, momentum:null};
+  const passed = {early:[], momentum:[]};
   for (const {t, lane} of cands) {
     try {
       const r = await deepCheck(t, lane);
       console.log(lane, t.symbol, t.chain, fmt(t.mcap), r.score, r.hard.join(","));
       const min = lane === "early" ? EARLY_MIN_SCORE : PICK_MIN_SCORE;
       state.checked[t.key] = {at:Date.now(), final:r.hard.length > 0};
-      if (!r.hard.length && r.score >= min && (!best[lane] || r.score > best[lane].r.score)) best[lane] = {t, r, lane};
+      if (!r.hard.length && r.score >= min) passed[lane].push({t, r, lane});
     } catch (e) { console.log(t.symbol, "check failed:", e.message); state.checked[t.key] = {at:Date.now(), final:false}; }
     await sleep(400);
   }
   let sent = 0;
-  for (const lane of ["early", "momentum"]) {
-    const b = best[lane]; if (!b) continue;
-    await sendPick(state, b.t, b.r, lane); sent++;
-  }
-  if (!sent) console.log("No token passed every check this run.");
+  const room = Math.max(0, MAX_ACTIVE - active);
+  const send = [...passed.early.sort((a, b) => b.r.score - a.r.score).slice(0, MAX_EARLY_PER_RUN), ...passed.momentum.sort((a, b) => b.r.score - a.r.score).slice(0, MAX_MOM_PER_RUN)].slice(0, room);
+  for (const b of send) { await sendPick(state, b.t, b.r, b.lane); sent++; }
+  console.log(`Passed deep checks: ${passed.early.length} early, ${passed.momentum.length} momentum. Sent ${sent}.`);
 }
 async function sendPick(state, t, r, lane){
   state.picks.unshift({key:t.key, lane, chain:t.chain, address:t.address, symbol:t.symbol, name:t.name, url:t.url, pickedAt:Date.now(), pickPrice:t.price, pickLiq:t.liq, pickMcap:t.mcap, peak:t.price, last:{price:t.price, liq:t.liq, mcap:t.mcap}, score:r.score, base:r.base, status:"mon"});
