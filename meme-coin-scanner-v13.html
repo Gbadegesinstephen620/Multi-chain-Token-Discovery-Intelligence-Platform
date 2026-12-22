@@ -1943,7 +1943,7 @@ function pickCard(p){
   const t = {symbol:p.symbol, name:p.name, address:p.address, chain:p.chain, img:p.img, socials:{}, launchpad:"", quote:""};
   return `<article class="pick ${p.status === "sell" ? "alert" : ""}">
     <div class="pick-top">${tokenCell(t)}${scoreRing(p.score)}</div>
-    <div class="pick-status">${status}<span class="dim">Picked ${ago(p.pickedAt)} ago at <span class="num">${fmtPrice(p.pickPrice)}</span></span></div>
+    <div class="pick-status">${status}<span class="dim">${p.lane === "early" ? `<span class="tag" style="color:var(--warn);border-color:rgba(242,184,75,.5)">EARLY</span> ` : ""}Picked ${ago(p.pickedAt) === "now" ? "just now" : ago(p.pickedAt) + " ago"} at <span class="num">${fmtPrice(p.pickPrice)}</span></span></div>
     <div class="pnum">
       <div><span>Now</span><b>${fmtPrice(L.price)}</b></div>
       <div><span>Since pick</span><b class="${dirCls(sincePick)}">${pct(sincePick)}</b></div>
@@ -1973,7 +1973,8 @@ function renderDegen(){
 
 /* ---------- On / off ---------- */
 async function startDegen(){
-  await askPermission();
+  // never block Degen mode on the notification prompt: it can hang or be ignored, and alerts still show on the page
+  Promise.race([askPermission(), new Promise(r => setTimeout(() => r(false), 8000))]).catch(() => false);
   degenOn = true;
   if (!autoOn) setAuto(true);
   clearInterval(monitorTimer); monitorTimer = setInterval(monitorTick, DEGEN_MS);
