@@ -1647,22 +1647,37 @@ async function askPermission(){
 }
 
 /* ---------- Step 1: shortlist movers ---------- */
+// Two lanes: EARLY (fresh launches, small market cap) and MOMENTUM (older proven movers, no market cap ceiling).
+// Returns {lane, score} or null.
+const EARLY = {minAgeMin:10, maxAgeH:6, minMcap:8000, maxMcap:250000, minLiq:4000, minTrades1h:15, minBuyRatio:.55};
+const EARLY_MIN_SCORE = 58;
 function moverScore(t){
   const now = Date.now();
   const ageH = t.created ? (now - t.created) / 3600000 : 99;
   const h1 = t.tx.h1, m5 = t.tx.m5;
-  if (ageH > 24 || t.liq < 8000 || (t.vol.h1 || 0) < 5000) return -1;
-  if (!h1 || h1.b + h1.s < 40) return -1;
-  if (t.risk.cls === "high") return -1;
-  if (!(t.hasX || t.socials.telegram || t.socials.website)) return -1;
-  const br1 = h1.b / (h1.b + h1.s);
-  const br5 = m5 && m5.b + m5.s >= 8 ? m5.b / (m5.b + m5.s) : br1;
-  if (br1 < .52) return -1;
+  const trades1 = h1 ? h1.b + h1.s : 0, trades5 = m5 ? m5.b + m5.s : 0;
+  const mc = t.mcap || 0, vol1 = t.vol.h1 || 0;
+  const hasSocial = !!(t.hasX || t.socials.telegram || t.socials.website);
+  const br1 = trades1 ? h1.b / trades1 : 0;
+  const br5 = trades5 >= 6 ? m5.b / trades5 : br1;
   const c1 = typeof t.chg.h1 === "number" ? t.chg.h1 : 0;
   const c5 = typeof t.chg.m5 === "number" ? t.chg.m5 : 0;
-  if (c1 <= 0 || c5 < -15) return -1;
-  const turnover = Math.min(3, (t.vol.h1 || 0) / Math.max(1, t.liq));
-  return br1 * 40 + br5 * 20 + Math.min(c1, 200) / 10 + turnover * 8 + Math.max(0, 6 - ageH) * 1.5 + Math.log10(t.liq) * 2;
+
+  // EARLY lane
+  if (ageH * 60 >= EARLY.minAgeMin && ageH <= EARLY.maxAgeH && mc >= EARLY.minMcap && mc <= EARLY.maxMcap && t.liq >= EARLY.minLiq
+      && (trades1 >= EARLY.minTrades1h || trades5 >= 8) && br1 >= EARLY.minBuyRatio && c5 > -12 && c1 > -25 && c1 <= 400 && mc / t.liq <= 40) {
+    const velocity = Math.min(60, trades1) / 60 + Math.min(20, trades5) / 20;
+    const score = br1 * 35 + br5 * 20 + velocity * 12 + Math.min(Math.max(c1, 0), 150) / 12
+      + Math.min(3, vol1 / Math.max(1, t.liq)) * 6 + Math.max(0, 3 - ageH) * 3 + (hasSocial ? 6 : 0) + (t.liq / mc >= .08 ? 6 : 0);
+    return {lane:"early", score};
+  }
+
+  // MOMENTUM lane
+  if (ageH > 24 || t.liq < 8000 || vol1 < 5000 || trades1 < 40) return null;
+  if (t.risk.cls === "high" || !hasSocial) return null;
+  if (br1 < .52 || c1 <= 0 || c5 < -15) return null;
+  const turnover = Math.min(3, vol1 / Math.max(1, t.liq));
+  return {lane:"momentum", score: br1 * 40 + br5 * 20 + Math.min(c1, 200) / 10 + turnover * 8 + Math.max(0, 6 - ageH) * 1.5 + Math.log10(t.liq) * 2};
 }
 
 /* ---------- Step 2: deep safety + deployer check ---------- */
@@ -1688,8 +1703,8 @@ function creatorPct(d){
   const sup = Number(d.token?.supply || 0), bal = Number(d.creatorBalance || 0);
   return sup > 0 ? bal / sup * 100 : 0;
 }
-async function deepCheck(t){
-  const c = deepCache.get(t.key);
+async function deepCheck(t, lane = "momentum"){
+  const c = deepCache.get(t.key + ":" + lane);
   if (c && Date.now() - c.at < 10 * 60000) return c.res;
   const good = [], warn = [], bad = [], hard = [];
   let pts = 0, dep = null, base = {};
@@ -1702,6 +1717,11 @@ async function deepCheck(t){
   if (t.chg.h1 > 0) G(Math.min(8, t.chg.h1 / 15), `Up ${pct(t.chg.h1)} in 1h with ${fmt(t.vol.h1)} volume`);
   if (t.liq >= 50000) G(8, `Healthy liquidity: ${fmt(t.liq)}`); else if (t.liq >= 20000) G(4, `OK liquidity: ${fmt(t.liq)}`); else W(4, `Thin liquidity: ${fmt(t.liq)}`);
   if (t.hasX && t.socials.telegram) G(4, "Has both X and Telegram"); else if (t.hasX) G(2, "Has an X account");
+  if (lane === "early") {
+    const ageMin = Math.round((Date.now() - t.created) / 60000);
+    G(6, `Early entry: launched ${ageMin < 90 ? ageMin + " min" : (ageMin / 60).toFixed(1) + " h"} ago at ${fmt(t.mcap)} market cap`);
+    if (t.liq >= 8000 && t.mcap && t.liq / t.mcap >= .08) G(3, `Liquidity is ${(t.liq / t.mcap * 100).toFixed(0)}% of market cap`);
+  }
   if (t.mcap && t.liq && t.mcap / t.liq > 25) W(6, `Market cap is ${Math.round(t.mcap / t.liq)}x liquidity: price can drop fast on sells`);
 
   if (t.chain === "solana") {
@@ -1770,7 +1790,7 @@ async function deepCheck(t){
   }
   const score = Math.max(0, Math.min(97, Math.round(35 + pts)));
   const res = {score, good, warn, bad, hard, dep, base};
-  deepCache.set(t.key, {at:Date.now(), res});
+  deepCache.set(t.key + ":" + lane, {at:Date.now(), res});
   return res;
 }
 
@@ -1780,31 +1800,35 @@ async function degenCycle(){
   degenBusy = true; $("dgProg").hidden = false;
   try {
     const picked = new Set(picks.map(p => p.key));
-    const cands = rows.map(t => [t, moverScore(t)]).filter(x => x[1] > 0 && !picked.has(x[0].key)).sort((a, b) => b[1] - a[1]).slice(0, 6).map(x => x[0]);
-    $("dgSub").textContent = cands.length ? `Deep-checking ${cands.length} top movers…` : "No mover passes the first filter right now. Still watching.";
-    let best = null, checked = 0, rejected = 0;
-    for (const t of cands) {
+    const scored = rows.map(t => ({t, m:moverScore(t)})).filter(x => x.m && !picked.has(x.t.key));
+    const top = (lane, n) => scored.filter(x => x.m.lane === lane).sort((a, b) => b.m.score - a.m.score).slice(0, n).map(x => ({t:x.t, lane}));
+    const cands = [...top("early", 5), ...top("momentum", 3)];
+    $("dgSub").textContent = cands.length ? `Deep-checking ${cands.length} top movers (${cands.filter(c => c.lane === "early").length} early)…` : "No mover passes the first filter right now. Still watching.";
+    const best = {early:null, momentum:null}; let checked = 0, rejected = 0;
+    for (const {t, lane} of cands) {
       try {
-        const r = await deepCheck(t); checked++;
+        const r = await deepCheck(t, lane); checked++;
         if (r.hard.length) { rejected++; continue; }
-        if (r.score >= PICK_MIN_SCORE && (!best || r.score > best.r.score)) best = {t, r};
+        const min = lane === "early" ? EARLY_MIN_SCORE : PICK_MIN_SCORE;
+        if (r.score >= min && (!best[lane] || r.score > best[lane].r.score)) best[lane] = {t, r, lane};
       } catch(e) { /* source failed for this one; skip */ }
       await new Promise(res => setTimeout(res, 350));
     }
     const lastPickAge = picks.length ? Date.now() - Math.max(...picks.map(p => p.pickedAt)) : Infinity;
-    if (best && lastPickAge > 5 * 60000) addPick(best.t, best.r);
-    else $("dgSub").textContent = `Last check ${nowT()}: ${checked} checked, ${rejected} failed safety${best ? ", waiting 5 min between picks" : ", none strong enough to pick"}. Watching ${picks.filter(p => p.status !== "off").length} token${picks.length === 1 ? "" : "s"}.`;
+    const chosen = best.early || best.momentum;
+    if (chosen && lastPickAge > 5 * 60000) addPick(chosen.t, chosen.r, chosen.lane);
+    else $("dgSub").textContent = `Last check ${nowT()}: ${checked} checked, ${rejected} failed safety${chosen ? ", waiting 5 min between picks" : ", none strong enough to pick"}. Watching ${picks.filter(p => p.status !== "off").length} token${picks.length === 1 ? "" : "s"}.`;
   } finally { degenBusy = false; $("dgProg").hidden = true; renderDegen(); }
 }
-function addPick(t, r){
+function addPick(t, r, lane = "momentum"){
   const why = [...r.good.map(m => ["g", m]), ...r.warn.map(m => ["w", m]), ...r.bad.map(m => ["b", m])];
-  const p = {key:t.key, chain:t.chain, address:t.address, symbol:t.symbol, name:t.name, img:t.img, pairAddress:t.pairAddress, url:t.url,
+  const p = {key:t.key, lane, chain:t.chain, address:t.address, symbol:t.symbol, name:t.name, img:t.img, pairAddress:t.pairAddress, url:t.url,
     pickedAt:Date.now(), pickPrice:Number(t.price) || 0, pickLiq:t.liq, peak:Number(t.price) || 0,
     last:{price:Number(t.price) || 0, liq:t.liq, mcap:t.mcap, m5:t.tx.m5, chg5:t.chg.m5, at:Date.now()},
     score:r.score, why, dep:r.dep, base:r.base, copied:false, status:"mon", alerts:[], lastAlert:{}};
-  picks.unshift(p); picks = picks.slice(0, 8);
+  picks.unshift(p); picks = picks.slice(0, 12);
   const top = r.good.slice(0, 3).join(" · ");
-  notify(`Scanner pick: $${t.symbol} (${r.score}/100)`, `${chainName(t.chain)} · ${fmt(t.mcap)} MC. ${top}. Not financial advice.`, "pick", t.key);
+  notify(`${lane === "early" ? "EARLY pick" : "Scanner pick"}: $${t.symbol} (${r.score}/100)`, `${chainName(t.chain)} · ${fmt(t.mcap)} MC. ${top}. Not financial advice.`, "pick", t.key);
 }
 
 /* ---------- Step 4: monitor + sell alerts ---------- */
@@ -1837,8 +1861,8 @@ async function monitorTick(){
       const fromPeak = p.peak ? (price / p.peak - 1) * 100 : 0;
       const liqDrop = p.pickLiq ? (1 - liq / p.pickLiq) * 100 : 0;
       if (liqDrop >= 30) pickAlert(p, "liq", "SELL ALERT", `Liquidity dropped ${liqDrop.toFixed(0)}% since the pick (${fmt(p.pickLiq)} to ${fmt(liq)}). This can mean the dev is pulling liquidity.`, "sell", 10);
-      if (fromPeak <= -35) pickAlert(p, "peak", "SELL ALERT", `Price is down ${Math.abs(fromPeak).toFixed(0)}% from its top since the pick. Momentum has turned.`, "sell", 20);
-      if (fromPick <= -30) pickAlert(p, "pick", "SELL ALERT", `Price is ${Math.abs(fromPick).toFixed(0)}% below the pick price. The setup failed.`, "sell", 30);
+      if (fromPeak <= (p.lane === "early" ? -45 : -35)) pickAlert(p, "peak", "SELL ALERT", `Price is down ${Math.abs(fromPeak).toFixed(0)}% from its top since the pick. Momentum has turned.`, "sell", 20);
+      if (fromPick <= (p.lane === "early" ? -40 : -30)) pickAlert(p, "pick", "SELL ALERT", `Price is ${Math.abs(fromPick).toFixed(0)}% below the pick price. The setup failed.`, "sell", 30);
       const t5 = (m5.buys || 0) + (m5.sells || 0);
       if (t5 >= 30 && (m5.sells || 0) >= 2 * (m5.buys || 0) && (chg5 ?? 0) < -10) pickAlert(p, "dump", "SELL ALERT", `Heavy dumping: ${m5.sells} sells vs ${m5.buys} buys in 5 minutes and price ${pct(chg5)}.`, "sell", 10);
       const buyPressureFading = t5 >= 15 && (m5.sells || 0) >= Math.max(1, (m5.buys || 0) * 1.3) && (chg5 ?? 0) <= -4;

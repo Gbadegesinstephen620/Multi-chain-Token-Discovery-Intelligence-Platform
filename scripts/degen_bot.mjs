@@ -21,15 +21,20 @@ const OWNER_CHAT = (process.env.TELEGRAM_CHAT_ID || "").trim();
 const SITE_URL = process.env.SITE_URL || "https://gbadegesinstephen620.github.io/meme-coin-scanner/meme-coin-scanner-v13.html";
 const STATE_FILE = "data/degen-bot-state.json";
 const API = "https://api.dexscreener.com";
-const PICK_MIN_SCORE = 65;
+const PICK_MIN_SCORE = 65;          // momentum lane (older, proven movers)
+const EARLY_MIN_SCORE = 58;         // early lane (fresh launches: less history, so a slightly lower bar; hard safety rules are unchanged)
 const MIN_MINUTES_BETWEEN_PICKS = 30;
-const MAX_ACTIVE = 8;
+const MIN_MINUTES_BETWEEN_EARLY = 10;
+const RETRY_MINUTES = 15;           // a token that was only "not strong enough yet" is re-checked after this
+const MAX_ACTIVE = 12;
+const EARLY = {minAgeMin:10, maxAgeH:6, minMcap:8000, maxMcap:250000, minLiq:4000, minTrades1h:15, minBuyRatio:.55};
 const MONITOR_HOURS = 48;
 
 if (!TOKEN) { console.error("TELEGRAM_BOT_TOKEN secret is missing."); process.exit(1); }
 
-const SEARCH_TERMS = ["pump","meme","pepe","doge","inu","cat","frog","trump","ai","moon"];
-const FEEDS = ["/token-profiles/latest/v1","/token-boosts/latest/v1"];
+const SEARCH_TERMS = ["pump","meme","pepe","doge","inu","cat","frog","trump","ai","moon","bonk","sol","coin","baby","king","wif","goat","pumpswap","raydium","fart"];
+const LAUNCHPAD_FILE = "data/launchpad-feed.json"; // brand-new launches, refreshed every 5 min by the launchpad workflow
+const FEEDS = ["/token-profiles/latest/v1","/token-boosts/latest/v1","/community-takeovers/latest/v1"];
 const SKIP = new Set(["SOL","WSOL","USDC","USDT","ETH","WETH","BNB","WBNB"]);
 const GOPLUS_CHAIN = {ethereum:"1",bsc:"56",base:"8453",arbitrum:"42161",polygon:"137",optimism:"10",avalanche:"43114"};
 const CHAIN_NAMES = {solana:"Solana",ethereum:"Ethereum",bsc:"BSC",base:"Base",arbitrum:"Arbitrum",polygon:"Polygon",optimism:"Optimism",avalanche:"Avalanche"};
@@ -105,6 +110,13 @@ async function scan(){
     if (urls[i].startsWith("/latest/dex/search")) pairs.push(...(r.value.pairs || []));
     else for (const t of (Array.isArray(r.value) ? r.value : [])) if (t.chainId && t.tokenAddress) tokens.set(t.chainId + ":" + t.tokenAddress, t);
   });
+  // Fresh launches from the launchpad feed (pump.fun, bonk.fun, LaunchLab, four.meme...). These are the early ones.
+  try {
+    const lf = JSON.parse(fs.readFileSync(LAUNCHPAD_FILE, "utf8"));
+    const fresh = (lf.tokens || []).filter(x => x.address && x.chain && Date.now() - (x.createdAt || 0) < 8 * 3600000)
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 150);
+    for (const x of fresh) tokens.set(x.chain + ":" + x.address, {chainId:x.chain, tokenAddress:x.address});
+  } catch {}
   const byChain = {};
   for (const t of tokens.values()) (byChain[t.chainId] ||= []).push(t.tokenAddress);
   for (const c in byChain) for (let i = 0; i < byChain[c].length; i += 30) {
@@ -126,14 +138,35 @@ function toRow(p){
     vol1:p.volume?.h1 || 0, vol24:p.volume?.h24 || 0, h1:tx.h1 ? {b:tx.h1.buys, s:tx.h1.sells} : null, m5:tx.m5 ? {b:tx.m5.buys, s:tx.m5.sells} : null,
     c5:pc.m5, c1:pc.h1, c24:pc.h24, hasX:has("twitter") || has("x"), hasTg:has("telegram"), hasWeb:!!p.info?.websites?.length};
 }
+// Two lanes. EARLY catches fresh launches before they run; MOMENTUM keeps the older, proven movers.
+// Returns {lane, score} or null. There is no market cap ceiling on the momentum lane any more.
 function moverScore(t){
   const ageH = t.created ? (Date.now() - t.created) / 3600000 : 99;
-  if (ageH > 24 || t.liq < 8000 || t.vol1 < 5000 || !t.h1 || t.h1.b + t.h1.s < 40) return -1;
-  if (!(t.hasX || t.hasTg || t.hasWeb)) return -1;
-  if (t.mcap && t.mcap / t.liq > 50) return -1;
-  const br1 = t.h1.b / (t.h1.b + t.h1.s), br5 = t.m5 && t.m5.b + t.m5.s >= 8 ? t.m5.b / (t.m5.b + t.m5.s) : br1;
-  if (br1 < .52 || !(t.c1 > 0) || (t.c5 ?? 0) < -15) return -1;
-  return br1 * 40 + br5 * 20 + Math.min(t.c1, 200) / 10 + Math.min(3, t.vol1 / t.liq) * 8 + Math.max(0, 6 - ageH) * 1.5 + Math.log10(t.liq) * 2;
+  const trades1 = t.h1 ? t.h1.b + t.h1.s : 0, trades5 = t.m5 ? t.m5.b + t.m5.s : 0;
+  const mc = t.mcap || 0;
+  const hasSocial = t.hasX || t.hasTg || t.hasWeb;
+  const br1 = trades1 ? t.h1.b / trades1 : 0;
+  const br5 = trades5 >= 6 ? t.m5.b / trades5 : br1;
+
+  // ---- EARLY lane ----
+  const ageMin = ageH * 60;
+  if (ageMin >= EARLY.minAgeMin && ageH <= EARLY.maxAgeH && mc >= EARLY.minMcap && mc <= EARLY.maxMcap && t.liq >= EARLY.minLiq
+      && (trades1 >= EARLY.minTrades1h || trades5 >= 8) && br1 >= EARLY.minBuyRatio && (t.c5 ?? 0) > -12 && (t.c1 ?? 0) > -25 && mc / t.liq <= 40) {
+    // a token this young that already went 20x is not "early" any more; skip the vertical ones
+    if ((t.c1 ?? 0) <= 400) {
+      const velocity = Math.min(60, trades1) / 60 + Math.min(20, trades5) / 20;       // 0..2
+      const score = br1 * 35 + br5 * 20 + velocity * 12 + Math.min(Math.max(t.c1 ?? 0, 0), 150) / 12
+        + Math.min(3, t.vol1 / Math.max(1, t.liq)) * 6 + Math.max(0, 3 - ageH) * 3 + (hasSocial ? 6 : 0) + (t.liq / mc >= .08 ? 6 : 0);
+      return {lane:"early", score};
+    }
+  }
+
+  // ---- MOMENTUM lane ----
+  if (ageH > 24 || t.liq < 8000 || t.vol1 < 5000 || trades1 < 40) return null;
+  if (!hasSocial) return null;
+  if (mc && mc / t.liq > 50) return null;
+  if (br1 < .52 || !(t.c1 > 0) || (t.c5 ?? 0) < -15) return null;
+  return {lane:"momentum", score: br1 * 40 + br5 * 20 + Math.min(t.c1, 200) / 10 + Math.min(3, t.vol1 / t.liq) * 8 + Math.max(0, 6 - ageH) * 1.5 + Math.log10(t.liq) * 2};
 }
 
 /* ---------- Deep check (same rules as the website) ---------- */
@@ -141,7 +174,7 @@ const rugcheck = a => getJSON(`https://api.rugcheck.xyz/v1/tokens/${a}/report`);
 async function goplus(chain, a){ const d = await getJSON(`https://api.gopluslabs.io/api/v1/token_security/${GOPLUS_CHAIN[chain]}?contract_addresses=${a}`); return (d.result || {})[a.toLowerCase()] || null; }
 function solTop10(d){ const k = d.knownAccounts || {}; const pool = h => ["AMM","LOCKER"].includes(k[h.owner]?.type) || ["AMM","LOCKER"].includes(k[h.address]?.type);
   return (d.topHolders || []).filter(h => !pool(h)).slice(0, 10).reduce((a, h) => a + (h.pct || 0), 0); }
-async function deepCheck(t){
+async function deepCheck(t, lane = "momentum"){
   const good = [], warn = [], bad = [], hard = []; let pts = 0, dep = "", base = {};
   const G = (p, m) => { pts += p; good.push(m); }, W = (p, m) => { pts -= p; warn.push(m); }, B = (p, m) => { pts -= p; bad.push(m); };
   const br = Math.round(t.h1.b / (t.h1.b + t.h1.s) * 100);
@@ -150,6 +183,11 @@ async function deepCheck(t){
   if (t.liq >= 50000) G(8, `Healthy liquidity: ${fmt(t.liq)}`); else if (t.liq >= 20000) G(4, `OK liquidity: ${fmt(t.liq)}`); else W(4, `Thin liquidity: ${fmt(t.liq)}`);
   if (t.hasX && t.hasTg) G(4, "Has both X and Telegram"); else if (t.hasX) G(2, "Has an X account");
   if (t.mcap && t.mcap / t.liq > 25) W(6, `Market cap is ${Math.round(t.mcap / t.liq)}x liquidity`);
+  if (lane === "early") {
+    const ageMin = Math.round((Date.now() - t.created) / 60000);
+    G(6, `Early entry: launched ${ageMin < 90 ? ageMin + " min" : (ageMin / 60).toFixed(1) + " h"} ago at ${fmt(t.mcap)} market cap`);
+    if (t.liq >= 8000 && t.mcap && t.liq / t.mcap >= .08) G(3, `Liquidity is ${(t.liq / t.mcap * 100).toFixed(0)}% of market cap`);
+  }
 
   if (t.chain === "solana") {
     const d = await rugcheck(t.address);
@@ -213,9 +251,10 @@ async function monitor(state){
       p.peak = Math.max(p.peak || 0, pr);
       const fromPick = (pr / p.pickPrice - 1) * 100, fromPeak = (pr / p.peak - 1) * 100, liqDrop = (1 - liq / p.pickLiq) * 100;
       const reasons = [];
-      if (liqDrop >= 30) reasons.push(["liq", `Liquidity dropped ${liqDrop.toFixed(0)}% since the pick (${fmt(p.pickLiq)} → ${fmt(liq)}). The dev may be pulling liquidity.`]);
-      if (fromPeak <= -35) reasons.push(["peak", `Price is down ${Math.abs(fromPeak).toFixed(0)}% from its top since the pick. Momentum has turned.`]);
-      if (fromPick <= -30) reasons.push(["pick", `Price is ${Math.abs(fromPick).toFixed(0)}% below the pick price. The setup failed.`]);
+      if (liqDrop >= 30 && p.pickLiq) reasons.push(["liq", `Liquidity dropped ${liqDrop.toFixed(0)}% since the pick (${fmt(p.pickLiq)} → ${fmt(liq)}). The dev may be pulling liquidity.`]);
+      const early = p.lane === "early", peakLimit = early ? -45 : -35, pickLimit = early ? -40 : -30;
+      if (fromPeak <= peakLimit) reasons.push(["peak", `Price is down ${Math.abs(fromPeak).toFixed(0)}% from its top since the pick. Momentum has turned.`]);
+      if (fromPick <= pickLimit) reasons.push(["pick", `Price is ${Math.abs(fromPick).toFixed(0)}% below the pick price. The setup failed.`]);
       const t5 = (m5.buys || 0) + (m5.sells || 0);
       if (t5 >= 30 && m5.sells >= 2 * m5.buys && (c5 ?? 0) < -10) reasons.push(["dump", `Heavy dumping: ${m5.sells} sells vs ${m5.buys} buys in 5 min, price ${pct(c5)}.`]);
       if (p.chain === "solana" && p.base?.creatorBal > 0) {
@@ -246,25 +285,46 @@ async function monitor(state){
 async function pick(state){
   const active = state.picks.filter(p => p.status !== "done").length;
   if (active >= MAX_ACTIVE) return console.log("Max active picks reached.");
-  if (Date.now() - (state.lastPickAt || 0) < MIN_MINUTES_BETWEEN_PICKS * 60000) return console.log("Waiting between picks.");
+  const now = Date.now();
+  const earlyReady = now - (state.lastEarlyAt || 0) >= MIN_MINUTES_BETWEEN_EARLY * 60000;
+  const momReady = now - (state.lastPickAt || 0) >= MIN_MINUTES_BETWEEN_PICKS * 60000;
+  if (!earlyReady && !momReady) return console.log("Waiting between picks.");
   const rows = await scan();
-  const seen = new Set([...state.picks.map(p => p.key), ...(state.recentKeys || [])]);
-  const cands = rows.map(t => [t, moverScore(t)]).filter(([t, s]) => s > 0 && !seen.has(t.key) && (t.chain === "solana" || GOPLUS_CHAIN[t.chain])).sort((a, b) => b[1] - a[1]).slice(0, 6).map(x => x[0]);
-  console.log(`Scanned ${rows.length} tokens, ${cands.length} candidates.`);
-  let best = null;
-  for (const t of cands) {
-    try { const r = await deepCheck(t); console.log(t.symbol, t.chain, r.score, r.hard.join(",")); if (!r.hard.length && r.score >= PICK_MIN_SCORE && (!best || r.score > best.r.score)) best = {t, r}; }
-    catch(e) { console.log(t.symbol, "check failed:", e.message); }
-    state.recentKeys = [...(state.recentKeys || []), t.key].slice(-200);
+  state.checked ||= {};                       // key -> {at, final}: final=true means a hard safety fail (never re-check)
+  for (const k in state.checked) if (now - state.checked[k].at > 6 * 3600000) delete state.checked[k];
+  const seen = new Set(state.picks.map(p => p.key));
+  const skip = k => seen.has(k) || (state.checked[k] && (state.checked[k].final || now - state.checked[k].at < RETRY_MINUTES * 60000));
+  const ok = t => t.chain === "solana" || GOPLUS_CHAIN[t.chain];
+  const scored = rows.map(t => ({t, m:moverScore(t)})).filter(x => x.m && !skip(x.t.key) && ok(x.t));
+  const pickLane = (lane, n) => scored.filter(x => x.m.lane === lane).sort((a, b) => b.m.score - a.m.score).slice(0, n).map(x => ({t:x.t, lane}));
+  const cands = [...(earlyReady ? pickLane("early", 5) : []), ...(momReady ? pickLane("momentum", 3) : [])];
+  console.log(`Scanned ${rows.length} tokens, ${cands.length} candidates (${cands.filter(c => c.lane === "early").length} early).`);
+  const best = {early:null, momentum:null};
+  for (const {t, lane} of cands) {
+    try {
+      const r = await deepCheck(t, lane);
+      console.log(lane, t.symbol, t.chain, fmt(t.mcap), r.score, r.hard.join(","));
+      const min = lane === "early" ? EARLY_MIN_SCORE : PICK_MIN_SCORE;
+      state.checked[t.key] = {at:Date.now(), final:r.hard.length > 0};
+      if (!r.hard.length && r.score >= min && (!best[lane] || r.score > best[lane].r.score)) best[lane] = {t, r, lane};
+    } catch (e) { console.log(t.symbol, "check failed:", e.message); state.checked[t.key] = {at:Date.now(), final:false}; }
     await sleep(400);
   }
-  if (!best) return console.log("No token passed every check this run.");
-  const {t, r} = best;
-  state.picks.unshift({key:t.key, chain:t.chain, address:t.address, symbol:t.symbol, name:t.name, url:t.url, pickedAt:Date.now(), pickPrice:t.price, pickLiq:t.liq, peak:t.price, last:{price:t.price, liq:t.liq, mcap:t.mcap}, score:r.score, base:r.base, status:"mon"});
-  state.lastPickAt = Date.now();
-  const lines = [...r.good.map(m => "✅ " + esc(m)), ...r.warn.map(m => "⚠️ " + esc(m)), ...r.bad.map(m => "❌ " + esc(m))].slice(0, 10).join("\n");
+  let sent = 0;
+  for (const lane of ["early", "momentum"]) {
+    const b = best[lane]; if (!b) continue;
+    await sendPick(state, b.t, b.r, lane); sent++;
+  }
+  if (!sent) console.log("No token passed every check this run.");
+}
+async function sendPick(state, t, r, lane){
+  state.picks.unshift({key:t.key, lane, chain:t.chain, address:t.address, symbol:t.symbol, name:t.name, url:t.url, pickedAt:Date.now(), pickPrice:t.price, pickLiq:t.liq, pickMcap:t.mcap, peak:t.price, last:{price:t.price, liq:t.liq, mcap:t.mcap}, score:r.score, base:r.base, status:"mon"});
+  if (lane === "early") state.lastEarlyAt = Date.now(); else state.lastPickAt = Date.now();
+  const lines = [...r.good.map(m => "✅ " + esc(m)), ...r.warn.map(m => "⚠️ " + esc(m)), ...r.bad.map(m => "❌ " + esc(m))].slice(0, 11).join("\n");
+  const head = lane === "early" ? "🌱 <b>EARLY pick" : "🔥 <b>Momentum pick";
+  const risk = lane === "early" ? "\n\n<i>Early picks are fresh launches: bigger upside, bigger risk. Use a small size.</i>" : "";
   await broadcast(state,
-    `🔥 <b>Scanner pick: $${esc(t.symbol)}</b> · ${esc(t.name)}\n${chainName(t.chain)} · Score <b>${r.score}/100</b>\n\n<b>CA</b> (tap to copy)\n<code>${esc(t.address)}</code>\n\nPrice ${price(t.price)} · MC ${fmt(t.mcap)} · Liq ${fmt(t.liq)}\n${r.dep ? "Deployer: " + r.dep + "\n" : ""}\n<b>Why I picked it</b>\n${lines}\n\nHope say you go dey so you can sell at the right time. I'll keep monitoring and alert you if I see a bad move.\n\n<i>Not financial advice. A pick is a screen result, not a promise. DYOR.</i>`,
+    `${head}: $${esc(t.symbol)}</b> · ${esc(t.name)}\n${chainName(t.chain)} · Score <b>${r.score}/100</b>\n\n<b>CA</b> (tap to copy)\n<code>${esc(t.address)}</code>\n\nPrice ${price(t.price)} · MC ${fmt(t.mcap)} · Liq ${fmt(t.liq)}\n${r.dep ? "Deployer: " + r.dep + "\n" : ""}\n<b>Why I picked it</b>\n${lines}\n\nHope say you go dey so you can sell at the right time. I'll keep monitoring and alert you if I see a bad move.${risk}\n\n<i>Not financial advice. A pick is a screen result, not a promise. DYOR.</i>`,
     [[{text:"Check it on the website", url:siteLink(t.chain, t.address)}]]);
 }
 

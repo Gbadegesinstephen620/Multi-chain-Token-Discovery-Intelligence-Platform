@@ -2,7 +2,8 @@
 
 This bot runs on GitHub Actions every 5 minutes, even when your website is closed. It:
 
-- scans tokens on all chains and picks one when it passes the Degen checks (score 65/100 or more)
+- scans tokens on all chains in two lanes: **EARLY** (launched 10 min to 6 h ago, $8K to $250K market cap, score 58+) and **Momentum** (older proven movers, no market cap ceiling, score 65+). Fresh launches also come from the launchpad feed (pump.fun, bonk.fun, LaunchLab, four.meme)
+- every safety rule (mint/freeze, honeypot, top holders, dev, insiders, serial deployers) applies to both lanes
 - sends you the **CA**, the **reasons**, the deployer wallet info, and a **"Check it on the website"** button
 - keeps monitoring every pick for 48 hours and sends a **SELL alert with the reason** when it sees a bad move (liquidity pulled, big dump from peak, sell pressure, dev wallet selling, rug flag)
 
