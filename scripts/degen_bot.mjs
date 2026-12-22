@@ -27,7 +27,7 @@ const MIN_MINUTES_BETWEEN_PICKS = 30;
 const MIN_MINUTES_BETWEEN_EARLY = 10;
 const RETRY_MINUTES = 15;           // a token that was only "not strong enough yet" is re-checked after this
 const MAX_ACTIVE = 12;
-const EARLY = {minAgeMin:10, maxAgeH:6, minMcap:8000, maxMcap:250000, minLiq:4000, minTrades1h:15, minBuyRatio:.55};
+const EARLY = {minAgeMin:10, maxAgeH:6, minMcap:8000, maxMcap:Infinity, minLiq:4000, minTrades1h:15, minBuyRatio:.55};
 const MONITOR_HOURS = 48;
 
 if (!TOKEN) { console.error("TELEGRAM_BOT_TOKEN secret is missing."); process.exit(1); }
@@ -138,6 +138,31 @@ function toRow(p){
     vol1:p.volume?.h1 || 0, vol24:p.volume?.h24 || 0, h1:tx.h1 ? {b:tx.h1.buys, s:tx.h1.sells} : null, m5:tx.m5 ? {b:tx.m5.buys, s:tx.m5.sells} : null,
     c5:pc.m5, c1:pc.h1, c24:pc.h24, hasX:has("twitter") || has("x"), hasTg:has("telegram"), hasWeb:!!p.info?.websites?.length};
 }
+// Memory between scans: market cap, liquidity and trading speed per token, so the bot can see direction, not just a snapshot.
+let SNAPS = {};
+function recordSnaps(rows){
+  const now = Date.now();
+  for (const t of rows) {
+    if (!t.mcap || t.mcap < 5000 || !t.created || now - t.created > 12 * 3600000) continue;
+    const a = (SNAPS[t.key] ||= []);
+    if (a.length && now - a[a.length - 1].at < 3 * 60000) continue;
+    a.push({at:now, mc:Math.round(t.mcap), liq:Math.round(t.liq), tr5:t.m5 ? t.m5.b + t.m5.s : 0});
+    if (a.length > 8) a.shift();
+  }
+  const keys = Object.keys(SNAPS);
+  for (const k of keys) if (now - SNAPS[k][SNAPS[k].length - 1].at > 3 * 3600000) delete SNAPS[k];
+  if (keys.length > 300) for (const k of keys.sort((x, y) => SNAPS[x][SNAPS[x].length - 1].at - SNAPS[y][SNAPS[y].length - 1].at).slice(0, keys.length - 300)) delete SNAPS[k];
+}
+function trendOf(key){
+  const a = SNAPS[key]; if (!a || a.length < 2) return null;
+  const f = a[0], l = a[a.length - 1], mins = (l.at - f.at) / 60000; if (mins < 4) return null;
+  const mcG = (l.mc / f.mc - 1) * 100, liqG = f.liq ? (l.liq / f.liq - 1) * 100 : 0;
+  let bonus = 0, note = "";
+  if (mcG > 5 && liqG > -5) { bonus = Math.min(8, mcG / 5); note = `Market cap grew ${mcG.toFixed(0)}% over my last ${Math.round(mins)} min of scans while liquidity held`; }
+  else if (mcG < -15) { bonus = -8; note = `Market cap fell ${Math.abs(mcG).toFixed(0)}% over my last ${Math.round(mins)} min of scans`; }
+  if (liqG < -20) { bonus -= 8; note = `Liquidity fell ${Math.abs(liqG).toFixed(0)}% over my last ${Math.round(mins)} min of scans`; }
+  return {bonus, note, mcG, liqG, up: bonus > 0};
+}
 // Two lanes. EARLY catches fresh launches before they run; MOMENTUM keeps the older, proven movers.
 // Returns {lane, score} or null. There is no market cap ceiling on the momentum lane any more.
 function moverScore(t){
@@ -152,11 +177,19 @@ function moverScore(t){
   const ageMin = ageH * 60;
   if (ageMin >= EARLY.minAgeMin && ageH <= EARLY.maxAgeH && mc >= EARLY.minMcap && mc <= EARLY.maxMcap && t.liq >= EARLY.minLiq
       && (trades1 >= EARLY.minTrades1h || trades5 >= 8) && br1 >= EARLY.minBuyRatio && (t.c5 ?? 0) > -12 && (t.c1 ?? 0) > -25 && mc / t.liq <= 40) {
-    // a token this young that already went 20x is not "early" any more; skip the vertical ones
-    if ((t.c1 ?? 0) <= 400) {
+    // skip vertical charts: buying a token that already went 5x in an hour or +60% in 5 min is chasing the top
+    if ((t.c1 ?? 0) <= 400 && (t.c5 ?? 0) <= 60) {
+      const wash = t.liq > 0 && t.vol1 / t.liq > 25;                       // volume 25x liquidity in 1h smells like wash trading
+      const avgTrade = trades1 ? t.vol1 / trades1 : 0;
+      const accel = trades1 >= 10 ? (trades5 * 12) / trades1 : 1;          // >1 means trading is speeding up vs the hourly average
+      const tr = trendOf(t.key);
       const velocity = Math.min(60, trades1) / 60 + Math.min(20, trades5) / 20;       // 0..2
       const score = br1 * 35 + br5 * 20 + velocity * 12 + Math.min(Math.max(t.c1 ?? 0, 0), 150) / 12
-        + Math.min(3, t.vol1 / Math.max(1, t.liq)) * 6 + Math.max(0, 3 - ageH) * 3 + (hasSocial ? 6 : 0) + (t.liq / mc >= .08 ? 6 : 0);
+        + Math.min(3, t.vol1 / Math.max(1, t.liq)) * 6 + Math.max(0, 3 - ageH) * 3 + (hasSocial ? 6 : 0) + (t.liq / mc >= .08 ? 6 : 0)
+        + Math.max(-6, Math.min(8, (accel - 1) * 6))                        // reward accelerating activity, punish fading activity
+        + (tr ? tr.bonus : 0)                                               // reward tokens whose market cap and liquidity keep growing across scans
+        - (wash ? 15 : 0) - (avgTrade && avgTrade < 8 ? 8 : 0)              // penalise suspected wash trading and dust-size trades
+        - ((t.c5 ?? 0) > 35 ? 5 : 0);                                       // small penalty for entering after a fresh spike
       return {lane:"early", score};
     }
   }
@@ -183,6 +216,8 @@ async function deepCheck(t, lane = "momentum"){
   if (t.liq >= 50000) G(8, `Healthy liquidity: ${fmt(t.liq)}`); else if (t.liq >= 20000) G(4, `OK liquidity: ${fmt(t.liq)}`); else W(4, `Thin liquidity: ${fmt(t.liq)}`);
   if (t.hasX && t.hasTg) G(4, "Has both X and Telegram"); else if (t.hasX) G(2, "Has an X account");
   if (t.mcap && t.mcap / t.liq > 25) W(6, `Market cap is ${Math.round(t.mcap / t.liq)}x liquidity`);
+  const tr = trendOf(t.key);
+  if (tr?.note) { if (tr.bonus > 0) G(5, tr.note); else W(6, tr.note); }
   if (lane === "early") {
     const ageMin = Math.round((Date.now() - t.created) / 60000);
     G(6, `Early entry: launched ${ageMin < 90 ? ageMin + " min" : (ageMin / 60).toFixed(1) + " h"} ago at ${fmt(t.mcap)} market cap`);
@@ -255,6 +290,7 @@ async function monitor(state){
       const early = p.lane === "early", peakLimit = early ? -45 : -35, pickLimit = early ? -40 : -30;
       if (fromPeak <= peakLimit) reasons.push(["peak", `Price is down ${Math.abs(fromPeak).toFixed(0)}% from its top since the pick. Momentum has turned.`]);
       if (fromPick <= pickLimit) reasons.push(["pick", `Price is ${Math.abs(fromPick).toFixed(0)}% below the pick price. The setup failed.`]);
+      if (fromPick >= 100 && fromPeak <= -25) reasons.push(["trail", `Profit protection: it hit ${pct((p.peak / p.pickPrice - 1) * 100)} at the top and has given back ${Math.abs(fromPeak).toFixed(0)}%. Consider locking in what is left.`]);
       const t5 = (m5.buys || 0) + (m5.sells || 0);
       if (t5 >= 30 && m5.sells >= 2 * m5.buys && (c5 ?? 0) < -10) reasons.push(["dump", `Heavy dumping: ${m5.sells} sells vs ${m5.buys} buys in 5 min, price ${pct(c5)}.`]);
       if (p.chain === "solana" && p.base?.creatorBal > 0) {
@@ -271,6 +307,9 @@ async function monitor(state){
         await broadcast(state,
           `🚨 <b>SELL ALERT: $${esc(p.symbol)}</b> (${chainName(p.chain)})\n\n${fresh.map(([, r]) => "• " + esc(r)).join("\n")}\n\nNow ${price(pr)} · ${pct(fromPick)} since pick · Liq ${fmt(liq)}\n<code>${esc(p.address)}</code>\n\n<i>Not financial advice.</i>`,
           [[{text:"Open in scanner", url:siteLink(p.chain, p.address)}]]);
+      } else if (fromPick >= 300 && !p.sent.x4) {
+        p.sent.x4 = Date.now(); p.sent.x2 = p.sent.x2 || Date.now();
+        await broadcast(state, `🚀 <b>$${esc(p.symbol)} is up ${fromPick.toFixed(0)}% since the pick.</b>\nYour initial is already out, so this is house money. Watch for a drop from the top.\n<code>${esc(p.address)}</code>\n\n<i>Not financial advice.</i>`, [[{text:"Open in scanner", url:siteLink(p.chain, p.address)}]]);
       } else if (fromPick >= 100 && !p.sent.x2) {
         p.sent.x2 = Date.now();
         await broadcast(state, `💰 <b>$${esc(p.symbol)} is up ${fromPick.toFixed(0)}% since the pick.</b>\nMany degens take their initial out here.\n<code>${esc(p.address)}</code>\n\n<i>Not financial advice.</i>`, [[{text:"Open in scanner", url:siteLink(p.chain, p.address)}]]);
@@ -290,6 +329,7 @@ async function pick(state){
   const momReady = now - (state.lastPickAt || 0) >= MIN_MINUTES_BETWEEN_PICKS * 60000;
   if (!earlyReady && !momReady) return console.log("Waiting between picks.");
   const rows = await scan();
+  SNAPS = state.snaps || {}; recordSnaps(rows); state.snaps = SNAPS;
   state.checked ||= {};                       // key -> {at, final}: final=true means a hard safety fail (never re-check)
   for (const k in state.checked) if (now - state.checked[k].at > 6 * 3600000) delete state.checked[k];
   const seen = new Set(state.picks.map(p => p.key));
@@ -321,10 +361,13 @@ async function sendPick(state, t, r, lane){
   state.picks.unshift({key:t.key, lane, chain:t.chain, address:t.address, symbol:t.symbol, name:t.name, url:t.url, pickedAt:Date.now(), pickPrice:t.price, pickLiq:t.liq, pickMcap:t.mcap, peak:t.price, last:{price:t.price, liq:t.liq, mcap:t.mcap}, score:r.score, base:r.base, status:"mon"});
   if (lane === "early") state.lastEarlyAt = Date.now(); else state.lastPickAt = Date.now();
   const lines = [...r.good.map(m => "✅ " + esc(m)), ...r.warn.map(m => "⚠️ " + esc(m)), ...r.bad.map(m => "❌ " + esc(m))].slice(0, 11).join("\n");
+  const tier = r.score >= 85 ? "A (strongest)" : r.score >= 72 ? "B (solid)" : "C (speculative)";
+  const stop = lane === "early" ? 40 : 30;
+  const plan = `\n<b>Plan</b>\nConviction: <b>${tier}</b>. Take your initial out at 2x and let the rest ride. I'll alert you on a ${stop}% drop from entry, a ${lane === "early" ? 45 : 35}% drop from the top, liquidity pulls, dev selling and heavy dumps.`;
   const head = lane === "early" ? "🌱 <b>EARLY pick" : "🔥 <b>Momentum pick";
   const risk = lane === "early" ? "\n\n<i>Early picks are fresh launches: bigger upside, bigger risk. Use a small size.</i>" : "";
   await broadcast(state,
-    `${head}: $${esc(t.symbol)}</b> · ${esc(t.name)}\n${chainName(t.chain)} · Score <b>${r.score}/100</b>\n\n<b>CA</b> (tap to copy)\n<code>${esc(t.address)}</code>\n\nPrice ${price(t.price)} · MC ${fmt(t.mcap)} · Liq ${fmt(t.liq)}\n${r.dep ? "Deployer: " + r.dep + "\n" : ""}\n<b>Why I picked it</b>\n${lines}\n\nHope say you go dey so you can sell at the right time. I'll keep monitoring and alert you if I see a bad move.${risk}\n\n<i>Not financial advice. A pick is a screen result, not a promise. DYOR.</i>`,
+    `${head}: $${esc(t.symbol)}</b> · ${esc(t.name)}\n${chainName(t.chain)} · Score <b>${r.score}/100</b>\n\n<b>CA</b> (tap to copy)\n<code>${esc(t.address)}</code>\n\nPrice ${price(t.price)} · MC ${fmt(t.mcap)} · Liq ${fmt(t.liq)}\n${r.dep ? "Deployer: " + r.dep + "\n" : ""}\n<b>Why I picked it</b>\n${lines}\n${plan}\n\nHope say you go dey so you can sell at the right time.${risk}\n\n<i>Not financial advice. A pick is a screen result, not a promise. DYOR.</i>`,
     [[{text:"Check it on the website", url:siteLink(t.chain, t.address)}]]);
 }
 

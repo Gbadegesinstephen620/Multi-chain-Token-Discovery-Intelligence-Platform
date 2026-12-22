@@ -1649,7 +1649,7 @@ async function askPermission(){
 /* ---------- Step 1: shortlist movers ---------- */
 // Two lanes: EARLY (fresh launches, small market cap) and MOMENTUM (older proven movers, no market cap ceiling).
 // Returns {lane, score} or null.
-const EARLY = {minAgeMin:10, maxAgeH:6, minMcap:8000, maxMcap:250000, minLiq:4000, minTrades1h:15, minBuyRatio:.55};
+const EARLY = {minAgeMin:10, maxAgeH:6, minMcap:8000, maxMcap:Infinity, minLiq:4000, minTrades1h:15, minBuyRatio:.55};
 const EARLY_MIN_SCORE = 58;
 function moverScore(t){
   const now = Date.now();
@@ -1665,10 +1665,13 @@ function moverScore(t){
 
   // EARLY lane
   if (ageH * 60 >= EARLY.minAgeMin && ageH <= EARLY.maxAgeH && mc >= EARLY.minMcap && mc <= EARLY.maxMcap && t.liq >= EARLY.minLiq
-      && (trades1 >= EARLY.minTrades1h || trades5 >= 8) && br1 >= EARLY.minBuyRatio && c5 > -12 && c1 > -25 && c1 <= 400 && mc / t.liq <= 40) {
+      && (trades1 >= EARLY.minTrades1h || trades5 >= 8) && br1 >= EARLY.minBuyRatio && c5 > -12 && c1 > -25 && c1 <= 400 && c5 <= 60 && mc / t.liq <= 40) {
+    const wash = t.liq > 0 && vol1 / t.liq > 25, avgTrade = trades1 ? vol1 / trades1 : 0;
+    const accel = trades1 >= 10 ? (trades5 * 12) / trades1 : 1;
     const velocity = Math.min(60, trades1) / 60 + Math.min(20, trades5) / 20;
     const score = br1 * 35 + br5 * 20 + velocity * 12 + Math.min(Math.max(c1, 0), 150) / 12
-      + Math.min(3, vol1 / Math.max(1, t.liq)) * 6 + Math.max(0, 3 - ageH) * 3 + (hasSocial ? 6 : 0) + (t.liq / mc >= .08 ? 6 : 0);
+      + Math.min(3, vol1 / Math.max(1, t.liq)) * 6 + Math.max(0, 3 - ageH) * 3 + (hasSocial ? 6 : 0) + (t.liq / mc >= .08 ? 6 : 0)
+      + Math.max(-6, Math.min(8, (accel - 1) * 6)) - (wash ? 15 : 0) - (avgTrade && avgTrade < 8 ? 8 : 0) - (c5 > 35 ? 5 : 0);
     return {lane:"early", score};
   }
 
